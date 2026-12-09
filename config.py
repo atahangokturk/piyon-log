@@ -20,7 +20,7 @@ else:
 
 DB_PATH = APP_DIR / "data" / "log.db"
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.3.0"
 REPORTS_DIR = APP_DIR / "reports"
 
 # --- Metin toplanmayacak uygulamalar (birincil koruma) ---
@@ -88,10 +88,15 @@ PROJECT_MAP = {
 }
 
 
-# --- Rapor modeli ---
-USE_OLLAMA = False  # disk açılınca True yap
-OLLAMA_MODEL = "qwen2.5:7b"
-OLLAMA_URL = "http://localhost:11434/api/generate"
+# --- Tarayıcı sekme adresleri ---
+# True ise Chrome/Edge/Firefox gibi tarayıcılarda aktif sekmenin adresi
+# (sorgu kısmı atılarak) oturumla birlikte kaydedilir. Bkz. browser_url.py.
+CAPTURE_BROWSER_URLS = True
+
+# --- Yapay zekâ özeti ---
+# Sağlayıcı, model ve API anahtarı buradan değil, panelin "Yapay Zekâ"
+# sayfasından ayarlanır (şifreli veritabanında saklanır). Bkz. ai.py.
+AI_TIMEOUT_S = 120
 
 # --- Ek özel redaksiyon desenleri (regex string listesi) ---
 CUSTOM_REDACT_PATTERNS: list[str] = []

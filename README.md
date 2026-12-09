@@ -6,10 +6,15 @@ okunabilir bir markdown rapor sunar. Bir "ikinci beyin" / quantified-self
 aracıdır — ActivityWatch, ManicTime, RescueTime mantığında ama tamamen
 kişisel ve kapalı devre.
 
-**Temel ilke:** Hiçbir veri internete gönderilmez. Tüm kayıt ve işleme bu
-makinede kalır. Rapor üretimi de varsayılan olarak lokaldir (şablon tabanlı);
-isteğe bağlı olarak yerel bir Ollama modeli de kullanılabilir (yine
-`localhost` üzerinden, dışarı çıkmaz).
+**Temel ilke:** Tüm kayıt ve işleme bu makinede kalır. İki istisna da
+yalnızca sizin açıkça ayarlamanızla devreye girer: **yapay zekâ** (özet,
+plan, sohbet — yerel Ollama seçerseniz yine hiçbir şey dışarı çıkmaz) ve
+**Piyon Planner** bağlantısı (görevleriniz). Bkz. "Yapay zekâ" ve
+"Piyon Planner".
+
+Kaydı tutmanın amacı geleceği kurmaktır: Piyon Log geçmişi özetler, sizi
+tanır (hafıza), bugünü gösterir ve önümüzdeki günleri planlamanıza yardım
+eder.
 
 ## Kurulum
 
@@ -31,8 +36,13 @@ Bu, **tek ve önerilen** giriş noktasıdır: toplayıcıyı arka planda başlat
 VE canlı paneli aynı anda açar — tek uygulama, tek pencere. Zaten
 çalışıyorsa ikinci bir kopya açmaz, sadece panel penceresini gösterir.
 
-Konsol penceresi olmadan (sessiz, pencere de açmadan — otomatik başlatma
-için) çalıştırmak istersen:
+**Sistem tepsisi:** Uygulama çalıştığı sürece saatin yanında Piyon Log
+simgesi durur. Pencereyi kapatmak (X) uygulamayı kapatmaz, sadece gizler —
+kayıt sürer. Simgeye tıklayınca panel geri açılır; tamamen çıkmak için
+simgeye sağ tıklayıp **Çıkış** deyin.
+
+Konsol penceresi olmadan (sessiz, pencere de açmadan, sadece tepsi
+simgesiyle — otomatik başlatma için) çalıştırmak istersen:
 
 ```powershell
 pythonw.exe piyon_log.py --background
@@ -167,7 +177,7 @@ tekrarlayabilirsiniz.
 Gerçek bir kurulum dosyası (`PiyonLogSetup.exe` — Program Files'a
 kopyalayan, Başlangıç/Masaüstü kısayollarını kendisi oluşturan,
 kaldırma seçeneği sunan) için üzerine [Inno Setup](https://jrsoftware.org/isinfo.php)
-(ücretsiz) eklenmesi önerilir; bu depoda henüz bir Inno Setup betiği yok.
+(ücretsiz) kullanılır; betik depoda hazır: `PiyonLogSetup.iss`.
 
 Kod imzalama için $200-400/yıl ödemeniz şart değil: açık kaynak
 projelere ücretsiz sertifika veren [SignPath.io](https://signpath.io)
@@ -205,7 +215,9 @@ hiçbir zaman, hiçbir koşulda kendiliğinden bu dosyadaki kayıtları silmez**
 — ne toplayıcıda (`collector.py`), ne panelde (`ui_server.py`), ne de
 raporlamada (`digest.py`) böyle bir kod yoktur. Toplayıcı çalıştığı sürece
 veriler sadece birikir. Dosyayı silmenin tek yolu, siz kendiniz elle
-silmenizdir.
+silmenizdir. (Panelden yalnızca sizin oluşturduğunuz şeyleri — serbest
+not, sohbet, hafıza bilgisi — kendi isteğinizle silebilirsiniz; oturum
+kayıtları asla silinmez.)
 
 **Şifreleme:** Veritabanı [SQLCipher](https://www.zetetic.net/sqlcipher/)
 ile şifrelenir. Anahtar, ilk çalıştırmada rastgele üretilir ve Windows
@@ -251,6 +263,13 @@ Uyarı almamak için proje klasörünü Defender istisnalarına ekleyebilirsiniz
 - **Redaksiyon (ikincil koruma):** Toplanan metin diske yazılmadan önce
   `redact.py` üzerinden geçer; e-posta, IBAN, kart numarası ve 6+ haneli
   sayı dizileri maskelenir.
+- **Sekme adresleri:** Chrome, Edge, Brave, Opera, Vivaldi ve Firefox'ta
+  aktif sekmenin adresi Windows UI Automation ile adres çubuğundan okunur
+  (eklenti gerekmez) ve oturumla birlikte kaydedilir; panelde kartın
+  altında tıklanabilir link olarak görünür, aramada da bulunur. Adresin
+  `?` ve `#` sonrası (oturum anahtarları, arama terimleri) her zaman atılır;
+  dışlanan pencerelerde adres hiç kaydedilmez. Kapatmak için
+  `config.CAPTURE_BROWSER_URLS = False`.
 - **Proje eşleştirme:** Pencere başlığı `config.PROJECT_MAP` içindeki
   anahtar kelimelerle eşleşirse oturum ilgili Piyon Co. projesine
   (Nomad Box, Köpek Atık Toplama Aparatı, SpaBook, ...) atanır.
@@ -264,26 +283,116 @@ Uyarı almamak için proje klasörünü Defender istisnalarına ekleyebilirsiniz
   sekmesini kullanın.
 - `POLL_INTERVAL_S` / `IDLE_TIMEOUT_S`: yoklama sıklığı ve boşta kalma
   eşiği.
-- `USE_OLLAMA`: `True` yapılırsa `digest.py` raporu zenginleştirmek için
-  yerel bir Ollama modeline gönderir.
+- `CAPTURE_BROWSER_URLS`: tarayıcı sekme adreslerini kaydet / kaydetme.
+- Yapay zekâ ve Piyon Planner ayarları burada değil, paneldeki **Ayarlar** sayfasındadır.
 
-## Zengin rapor için Ollama (opsiyonel)
+## Günlük: geçmiş, bugün, gelecek
 
-Diskte yer açıldığında, akşam raporunu daha akıcı ve yorumlu bir dille
-almak için:
+Soldaki **Günlük** sayfasının üç görünümü vardır (üstteki düğmelerle):
 
-1. [Ollama](https://ollama.com) kurun.
-2. Bir model indirin: `ollama pull qwen2.5:7b`
-3. `config.py` içinde `USE_OLLAMA = True` yapın.
-4. `python digest.py` çalıştırın.
+- **Sütunlar — Geçmiş | Bugün | Gelecek:** Solda önceki 7 gün (özet, not,
+  o güne tarihli görevler — plan ile gerçekleşen yan yana), ortada bugün
+  (kayıt, yapay zekâ özeti, not editörü, Planner görevleri, gecikmiş
+  görevler), sağda sonraki 7 gün (yapay zekâ planı, tarihli görevler, plan
+  notları, tarihsiz görevler). ‹ › ile gün gün kaydırılır.
+- **Hafta:** Pazartesi–pazar yedi sütun, üstte **hafta özeti** ve (hafta
+  bitmediyse) **plan**.
+- **Ay:** Takvim; her gün çalışma yoğunluğuna göre renklenir, üzerinde
+  özetin ilk satırı ve işaretler (✦ özet, ✎ not/plan, ☐ bitmiş/toplam
+  görev, kırmızı ☐ gecikmiş). Üstte **ay özeti**, satır sonundaki ›/✦ ile
+  o haftaya geçilir.
 
-Ollama kurulu değilse veya `localhost:11434`'e erişilemiyorsa `digest.py`
-otomatik olarak şablon tabanlı rapora düşer; hiçbir şey çökmez.
+**Kart tipleri:** ▦ kayıt (süre, odak, en çok proje) · ✦ yapay zekâ özeti ·
+✎ not / plan · ☐ Planner görevi (bitti / gecikti / açık) · ◆ yapay zekâ
+önerisi ("Planner'a ekle").
+
+Herhangi bir güne tıklayınca sağdan **gün çekmecesi** açılır: o günün
+tamamı, özeti düzenleme / yeniden oluşturma, not editörü ve o güne görev
+ekleme. Gelecek günler de açılır: plan notu yazılır, görev eklenir.
+
+**Plan:** "◆ Bu 7 günü planla", son özetlerden, notlardan, hafızadan,
+gecikmiş ve planlı görevlerden yola çıkarak önümüzdeki 7 gün için görev
+önerir; her öneri tek tıkla Piyon Planner'a eklenir.
+
+**Toplu özet:** "Eksik N günü özetle" görünen aralıktaki özetlenmemiş
+günleri sırayla özetler. Ayarlardan "Biten günleri, haftaları ve ayları
+arka planda kendiliğinden özetle" açılırsa bu iş saatte bir kendiliğinden
+yapılır.
+
+Notlar ve özetler o günün `.md` / PDF raporuna da eklenir.
+
+## Notlar
+
+**Notlar** sayfası bütün notları tek yerde toplar: güne bağlı olmayan
+serbest notlar (başlık, sabitleme, silme) ve Günlük'e yazdığınız gün
+notları. Hepsi aranabilir. Editör gelişmiştir (görsel / markdown
+sekmeleri, başlık, liste, yapılacaklar, tablo, bağlantı, alıntı, kod) ve
+yazarken otomatik kaydeder (Ctrl+S ile hemen). Editör
+[Toast UI Editor](https://ui.toast.com/tui-editor) (MIT) üzerine kuruludur,
+`web/vendor/toastui/` içinde gelir (çevrim dışı; kullanım istatistiği kapalı).
+
+## Sohbet
+
+**Sohbet** sayfasında yapay zekâya kendi verinizle ilgili soru
+sorarsınız: "Bu hafta zamanım nereye gitti?", "Yarın için plan öner",
+"Gecikmiş görevlerim neler?". Model gerektiğinde kayıtlara kendisi bakar
+(gün ayrıntısı, aralık özeti, geçmişte arama, Planner görevleri) ve görev
+önerebilir; öneriler kart olarak gelir, "Planner'a ekle" ile eklenir.
+
+## Hafıza
+
+Piyon Log sizi tanımak için kısa bilgiler tutar: kim olduğunuz,
+projeleriniz, çalışma biçiminiz ve tercihleriniz, hedefleriniz. Yapay zekâ
+bunları özetlerden ve sohbetlerden **kendisi öğrenir**; **Hafıza**
+sayfasında hepsini görür, ekler, düzeltir ya da silersiniz. Sizin yazdığınız
+veya düzelttiğiniz bilgiyi yapay zekâ değiştirmez. Her özet, plan ve sohbet
+bu bilgilerle başlar. Kendiliğinden öğrenme Hafıza sayfasından kapatılabilir.
+
+## Piyon Planner
+
+Ayarlar'dan Piyon Planner API adresi (varsayılan
+`https://api.planner.piyon.co`), API anahtarı ve kullanıcı kimliğiniz
+girilir (pano boş bırakılırsa kişisel pano `main_<kullanıcı>` kullanılır).
+Bağlantı iki yönlüdür:
+
+- Planner görevleri Günlük'te günlerine yerleşir; yapay zekâ özetleri o
+  günün planıyla yapılanı karşılaştırır.
+- Plan ve sohbet önerileri, gün çekmecesindeki "görev ekle" kutusu
+  Planner'a görev yazar (ilk sütuna, `piyon-log` etiketiyle).
+
+## Yapay zekâ
+
+Özetler (gün / hafta / ay), plan, sohbet ve hafıza aynı sağlayıcıyı
+kullanır; **Ayarlar** sayfasından seçilir. Hepsi OpenAI uyumlu tek bir
+istemciyle konuşur:
+
+| sağlayıcı | artı | eksi |
+|---|---|---|
+| **Ollama** (yerel) | ücretsiz, veri bilgisayardan çıkmaz | ~5 GB disk + RAM, Türkçe yorum kalitesi orta |
+| **DeepSeek** (çevrim içi, `deepseek-flash`) | çok ucuz, Türkçe kalitesi iyi, kurulum yok | veri sağlayıcının sunucusuna gider, API anahtarı gerekir |
+| **Özel** | OpenRouter, LM Studio vb. her OpenAI uyumlu servis | — |
+
+Ollama için: [ollama.com](https://ollama.com)'dan kurun, `ollama pull
+qwen2.5:7b` çalıştırın, Ayarlar'da "Ollama"yı seçip **Kaydet** ve
+**Bağlantıyı test et** deyin. DeepSeek için: platform.deepseek.com'dan bir
+API anahtarı alıp Ayarlar'a yapıştırın.
+
+Modele giden veri: pencere başlıkları, sekme adresleri (sorgusuz),
+uygulama/proje adları, süreler, hafıza ve (bağlıysa) Planner görevleri.
+**Klavyeyle yazdığınız metinler ve notlarınız varsayılan olarak
+gönderilmez**; ayarlardaki kutucukla açıkça izin verirseniz gönderilir.
+API anahtarları şifreli veritabanında saklanır ve panele bile geri
+gösterilmez.
 
 ## Güvenlik ve gizlilik notları
 
-- Tüm veri lokaldir, hiçbir ağ isteği yapılmaz (Ollama hariç, o da yalnızca
-  `localhost`'a).
+- Tüm veri lokaldir. Ağ istekleri yalnızca sizin ayarladığınız iki yere
+  gider: yapay zekâ sağlayıcısı (özet, plan, sohbet; Ollama seçiliyse
+  yalnızca `localhost`) ve Piyon Planner. İkisi de ayarlanmadıkça hiçbir
+  istek yapılmaz.
+- Panel sunucusu yalnızca kendi adresinden (`127.0.0.1:8420`) gelen
+  isteklere yanıt verir; başka bir web sitesi tarayıcınız üzerinden ona
+  istek atamaz (Host/Origin kontrolü).
 - `data/log.db` SQLCipher ile şifrelenir, anahtar bu Windows hesabına DPAPI
   ile bağlıdır (bkz. yukarıdaki "`data/log.db` hakkında").
 - Dışlama listesi birincil korumadır; redaksiyon kusursuz değildir. Hassas
@@ -298,16 +407,30 @@ otomatik olarak şablon tabanlı rapora düşer; hiçbir şey çökmez.
 piyon-log/
 ├── piyon_log.py             # BİRLEŞİK giriş noktası (toplayıcı + panel, .exe hedefi)
 ├── main.py                  # sadece toplayıcı (bağımsız kullanım için)
+├── tray.py                  # sistem tepsisi simgesi ve menüsü
 ├── collector.py             # aktif pencere + klavye/fare izleme, oturum mantığı
+├── active_window.py         # ön plandaki pencereyi okuma
+├── browser_url.py           # tarayıcı sekme adresini okuma (UI Automation)
+├── ai_client.py             # OpenAI uyumlu model istemcisi + yapay zekâ ayarları
+├── ai_context.py            # modele giden bağlam (gün / hafta / ay / plan)
+├── ai.py                    # özetler (gün / hafta / ay) ve 7 günlük plan
+├── chat.py                  # sohbet: araç çağırma, görev önerileri
+├── memory.py                # hafıza: seni tanıyan kısa bilgiler
+├── planner.py               # Piyon Planner bağlantısı (görev okuma / ekleme)
+├── notes.py                 # notlar: serbest + günlük notları tek listede
+├── auto_summary.py          # isteğe bağlı otomatik özet (gün / hafta / ay)
+├── journal.py               # günlük: aralık verisi (kayıt + özet + not + görev)
+├── api.py                   # panelin HTTP uç noktaları (rota tabloları)
 ├── redact.py                # metin sansürleme / temizleme katmanı
 ├── crypto_key.py            # DPAPI ile korunan veritabanı şifreleme anahtarı
 ├── db.py                    # SQLite şema, yazma/okuma, proje kuralları
-├── digest.py                # akşam raporu üretici (şablon + opsiyonel Ollama)
-├── ui_server.py             # sadece panel (bağımsız kullanım için) + HTTP API
-├── web/                     # panelin HTML/CSS/JS dosyaları (kart tabanlı arayüz)
+├── digest.py                # akşam raporu üretici (şablon tabanlı)
+├── ui_server.py             # panel sunucusu (güvenlik, statik dosya, yönlendirme)
+├── web/                     # panel (düz JS; sayfa başına bir dosya, vendor/toastui editör)
 ├── config.py                # tüm ayarlar (frozen/.exe yol çözümü dahil)
 ├── install_startup.py       # bilgisayar açılışında otomatik başlatma kurulumu
 ├── install_desktop_icons.py # masaüstü kısayolları (program gibi kullanım)
+├── AGENTS.md                # geliştiriciler / yapay zekâ asistanları için proje rehberi
 ├── piyon-log.png / .ico     # uygulama simgesi
 ├── PiyonLog.spec            # PyInstaller build tarifi
 ├── LICENSE                  # MIT

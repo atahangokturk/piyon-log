@@ -5,15 +5,13 @@ Kullanım:
     python digest.py            # bugünün raporu
     python digest.py 2026-08-28 # belirli bir günün raporu
 
-config.USE_OLLAMA True ise özet lokal bir Ollama modeline gönderilip akıcı
-bir günlük metnine dönüştürülür. Model kurulu değilse veya erişilemiyorsa
-otomatik olarak şablon tabanlı rapora düşer (çökme olmaz).
+Rapor şablon tabanlıdır ve hiçbir yere istek atmaz. O gün için panelden
+bir yapay zekâ özeti üretilmişse (bkz. ai.py), raporun sonuna eklenir.
 """
 
+import re
 import sys
 from datetime import date, datetime
-
-import requests
 
 import config
 import db
@@ -176,71 +174,19 @@ def render_template_report(summary: dict) -> str:
     return "\n".join(satirlar) + "\n"
 
 
-def build_ollama_prompt(summary: dict) -> str:
-    """Ollama modeline gönderilecek, zaten redakte edilmiş özet üzerine kurulu prompt."""
-    date_str = summary["date_str"]
-    project_totals = summary["project_totals"]
-    app_totals = summary["app_totals"]
-    toplam_sure = summary["toplam_sure"]
-
-    proje_satirlari = "\n".join(
-        f"- {p}: {format_sure(s)}" for p, s in project_totals.items()
-    ) or "- (proje eşleşmesi yok)"
-    app_satirlari = "\n".join(
-        f"- {a}: {format_sure(s)}" for a, s in app_totals.items()
-    ) or "- (veri yok)"
-
-    zaman_cizelgesi = "\n".join(
-        f"- {format_saat(s['start_ts'])}–{format_saat(s['end_ts'])} "
-        f"{s.get('app') or 'Bilinmeyen'} "
-        f"({s.get('project') or 'proje yok'}): {s.get('title') or ''}"
-        for s in summary["sessions"]
-    ) or "- (kayıt yok)"
-
-    sistem_talimati = (
-        "Aşağıda bir kullanıcının bilgisayar aktivite özeti var. Bunu samimi, "
-        "kısa ve düzenli bir Türkçe günlük raporuna dönüştür. Hangi projeye ne "
-        "kadar zaman ayrıldığını vurgula, dikkat dağınıklığı varsa nazikçe "
-        "belirt. Uydurma bilgi ekleme, sadece verilenleri yorumla."
-    )
-
-    return (
-        f"{sistem_talimati}\n\n"
-        f"Tarih: {date_str}\n"
-        f"Toplam süre: {format_sure(toplam_sure)}\n\n"
-        f"Proje bazında süreler:\n{proje_satirlari}\n\n"
-        f"Uygulama bazında süreler:\n{app_satirlari}\n\n"
-        f"Zaman çizelgesi:\n{zaman_cizelgesi}\n"
-    )
-
-
-def render_ollama_report(summary: dict) -> str:
-    """Ollama'ya istek atar, başarısız olursa istisna fırlatır (çağıran yakalamalı)."""
-    prompt = build_ollama_prompt(summary)
-    response = requests.post(
-        config.OLLAMA_URL,
-        json={"model": config.OLLAMA_MODEL, "prompt": prompt, "stream": False},
-        timeout=60,
-    )
-    response.raise_for_status()
-    metin = response.json().get("response", "").strip()
-    if not metin:
-        raise ValueError("Ollama boş yanıt döndürdü.")
-
-    baslik_tarih = format_baslik_tarih(summary["date_str"])
-    return f"# Piyon Log — Günlük Rapor — {baslik_tarih}\n\n{metin}\n"
-
-
 def generate_report(date_str: str) -> str:
-    summary = build_summary(date_str)
+    markdown = render_template_report(build_summary(date_str))
 
-    if config.USE_OLLAMA:
-        try:
-            return render_ollama_report(summary)
-        except Exception as hata:
-            print(f"[Piyon Log] Ollama'ya ulaşılamadı ({hata}), şablon moduna geçiliyor.")
+    note = db.get_note(date_str)
+    if note and note["content"].strip():
+        markdown += f"\n## Notlarım\n\n{note['content'].strip()}\n"
 
-    return render_template_report(summary)
+    ai_report = db.get_ai_report(date_str, "day")
+    if ai_report:
+        # Modelin "## " başlıkları bu bölümün alt başlığı olsun diye bir seviye iner.
+        content = re.sub(r"^(#{2,5}) ", r"#\1 ", ai_report["content"].strip(), flags=re.MULTILINE)
+        markdown += f"\n## Yapay Zekâ Yorumu\n\n{content}\n"
+    return markdown
 
 
 def save_report(date_str: str, markdown: str):

@@ -1,0 +1,208 @@
+"""
+Piyon Log - yapay zekâ özetleri ve gelecek planı.
+
+- Özet: bir gün, o güne biten 7 gün ya da bir ay için "ne yaptım, odak
+  nasıldı, ne yapmalıyım" değerlendirmesi (markdown). `ai_reports`
+  tablosunda saklanır, kullanıcı düzeltebilir.
+- Plan: geçmişe (son özetler) ve Piyon Planner'daki açık görevlere bakıp
+  önümüzdeki günler için somut görev önerileri üretir; kullanıcı her birini
+  tek tıkla Planner'a ekleyebilir. Geçmişi tutmamızın sebebi gelecek.
+
+Her çağrıya kullanıcının hafızası eklenir; her özetten sonra hafıza arka
+planda güncellenir (bkz. memory.py).
+"""
+
+import calendar
+import json
+from datetime import date, datetime, timedelta
+
+import ai_client
+import ai_context
+import db
+import memory
+import planner
+from ai_client import AiError
+
+SUMMARY_KINDS = ("day", "week", "month")
+PLAN_KIND = "plan"
+PLAN_DAYS = 7
+MAX_PLAN_TASKS = 8
+
+_COMMON_RULES = (
+    "Sen Piyon Log'un yapay zekâ asistanısın. Kullanıcının kendi bilgisayar "
+    "aktivite kaydını okuyup ona Türkçe, kısa ve işe yarar bir değerlendirme "
+    "yazarsın. Kullanıcıyı hafızadaki bilgilere göre tanıyorsun; buna göre "
+    "konuş, projelerini adıyla an. Kurallar:\n"
+    "- Yalnızca verilen veriye dayan. Tahmin yürütüyorsan 'muhtemelen' de.\n"
+    "- Pencere başlıklarından ve adreslerden kullanıcının GERÇEKTE ne iş "
+    "yaptığını çıkar: hangi dosya, hangi konu, hangi site. Uygulama adını "
+    "tekrarlamak yetmez.\n"
+    "- Planner görevleri verildiyse planla gerçekleşeni karşılaştır.\n"
+    "- Süreleri yuvarla, sayı yığını yapma. Yargılama, net ve samimi ol.\n"
+    "- [SAYI], [MAIL] gibi etiketler gizlenmiş bilgidir, yorumlama.\n"
+    "- Yalnızca aşağıdaki başlıkları kullan, başka başlık ekleme.\n\n"
+)
+
+_SUMMARY_FORMATS = {
+    "day": "## Özet\n2-3 cümle: gün genel olarak neye gitti.\n"
+    "## Ne yaptın\nİş/konu bazında maddeler; her maddede proje (varsa) ve yaklaşık süre.\n"
+    "## Plan ve gerçekleşen\nPlanner'da bu güne planlananlarla yapılanın kısa karşılaştırması "
+    "(görev verilmediyse bu başlığı yazma).\n"
+    "## Odak\nEn verimli zaman aralığı, en çok bölen şeyler, bağlam değişimi.\n"
+    "## Öneriler\nYarın için 3 somut, uygulanabilir öneri.",
+    "week": "## Haftanın özeti\n3-4 cümle.\n"
+    "## Projelere göre\nHer proje için ne ilerledi, yaklaşık süre.\n"
+    "## Örüntüler\nHangi gün/saatler verimli, neler zaman yedi.\n"
+    "## Gelecek hafta\n3 somut öneri.",
+    "month": "## Ayın özeti\n4-5 cümle: ay neye gitti, öne çıkan dönemler.\n"
+    "## Projelere göre\nHer proje için ayda ne ilerledi, yaklaşık süre.\n"
+    "## Örüntüler ve gelişim\nAyın başı ile sonu arasında ne değişti, alışkanlıklar.\n"
+    "## Gelecek ay\n3 somut hedef önerisi.",
+}
+
+_BUILDERS = {
+    "day": ai_context.build_day_context,
+    "week": ai_context.build_week_context,
+    "month": ai_context.build_month_context,
+}
+
+
+def _system(instructions: str) -> str:
+    return f"{memory.prompt_block()}\n{instructions}".strip()
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+# --- özetler ---
+
+
+def get_saved(kind: str, date_str: str):
+    return db.get_ai_report(date_str, kind)
+
+
+def edit_saved(kind: str, date_str: str, content: str):
+    """Kullanıcının elle düzelttiği özeti kaydeder."""
+    if not content.strip():
+        raise AiError("Özet boş bırakılamaz; istersen yeniden oluştur.")
+    if not db.update_ai_report_content(date_str, kind, content):
+        raise AiError("Düzenlenecek özet bulunamadı.")
+    return db.get_ai_report(date_str, kind)
+
+
+def days_missing_summary(lookback_days: int) -> list[str]:
+    """Son N günde (bugün hariç) kaydı olup özeti olmayan günler, eskiden yeniye."""
+    today = date.today()
+    start = (today - timedelta(days=lookback_days)).isoformat()
+    end = (today - timedelta(days=1)).isoformat()
+    with_data = db.get_day_overviews(start, end)
+    summarized = db.get_ai_reports_between(start, end, "day")
+    return sorted(d for d in with_data if d not in summarized)
+
+
+def summarize(kind: str, date_str: str) -> dict:
+    """Gün / o güne biten 7 gün / o günün ayı için yeni özet üretip kaydeder.
+
+    Aylık özet ayın son gününe (bu ay ise bugüne değil, ayın son gününe)
+    kaydedilir ki aynı ay için tek kayıt olsun.
+    """
+    if kind not in SUMMARY_KINDS:
+        raise AiError("Bilinmeyen özet türü.")
+    cfg = ai_client.require_config()
+    if kind == "month":
+        date_str = month_key_date(date_str)
+
+    context = _BUILDERS[kind](date_str, cfg.include_text)
+    if not context:
+        raise AiError("Bu aralıkta özetlenecek kayıt yok.")
+
+    content = ai_client.complete(_system(_COMMON_RULES + "Çıktı biçimi (markdown):\n" + _SUMMARY_FORMATS[kind]), context, cfg=cfg)
+    db.save_ai_report(date_str, kind, content, cfg.model, _now())
+    memory.learn_async(content, f"ozet:{kind}:{date_str}")
+    return db.get_ai_report(date_str, kind)
+
+
+def month_key_date(date_str: str) -> str:
+    """Bir ayın özetinin saklandığı gün: ayın son günü."""
+    d = date.fromisoformat(date_str)
+    return d.replace(day=calendar.monthrange(d.year, d.month)[1]).isoformat()
+
+
+# --- gelecek planı ---
+
+_PLAN_SYSTEM = (
+    "Sen kullanıcının kişisel planlama asistanısın. Geçmişine (son günlerin "
+    "özetleri), hafızadaki hedeflerine ve Piyon Planner'daki görevlerine bakıp "
+    "önümüzdeki günler için gerçekçi bir plan önerirsin.\n"
+    "Kurallar:\n"
+    "- Gecikmiş görevleri öne al, zaten planlı olanları tekrar önerme.\n"
+    "- Projelerde yarım kalan işleri devam ettirecek somut adımlar öner "
+    "('X projesinde Y dosyasını bitir' gibi), genel tavsiye verme.\n"
+    "- Kullanıcının verimli olduğu gün/saat örüntülerini dikkate al.\n"
+    f"- En fazla {MAX_PLAN_TASKS} görev. Her görevin tarihi verilen aralıkta olsun.\n"
+    "- Türkçe yaz.\n"
+    'Yalnızca şu JSON\'u döndür: {"overview": "2-3 cümlelik plan özeti", '
+    '"tasks": [{"title": "kısa görev başlığı", "due_date": "YYYY-AA-GG", '
+    '"reason": "neden bu görev, tek cümle", "priority": 1-10}]}'
+)
+
+
+def get_plan(start_date: str):
+    report = db.get_ai_report(start_date, PLAN_KIND)
+    if not report:
+        return None
+    try:
+        report["plan"] = json.loads(report["content"])
+    except json.JSONDecodeError:
+        return None
+    return report
+
+
+def make_plan(start_date: str, days: int = PLAN_DAYS) -> dict:
+    """start_date'ten itibaren N gün için görev önerileri üretip kaydeder."""
+    cfg = ai_client.require_config()
+    start = date.fromisoformat(start_date)
+    horizon = (start + timedelta(days=days - 1)).isoformat()
+
+    context = ai_context.build_plan_context(start_date, days, cfg.include_text)
+    data = ai_client.complete_json(_system(_PLAN_SYSTEM), context, cfg=cfg)
+
+    tasks = []
+    for item in (data.get("tasks") or [])[:MAX_PLAN_TASKS]:
+        if not isinstance(item, dict) or not str(item.get("title", "")).strip():
+            continue
+        due = str(item.get("due_date") or "")[:10]
+        if not (start_date <= due <= horizon):
+            due = start_date
+        try:
+            priority = max(1, min(10, int(item.get("priority") or 5)))
+        except (TypeError, ValueError):
+            priority = 5
+        tasks.append(
+            {
+                "title": str(item["title"]).strip()[:200],
+                "due_date": due,
+                "reason": str(item.get("reason") or "").strip()[:300],
+                "priority": priority,
+                "planner_id": None,  # Planner'a eklenince doldurulur
+            }
+        )
+    plan = {"overview": str(data.get("overview") or "").strip(), "start": start_date, "end": horizon, "tasks": tasks}
+    db.save_ai_report(start_date, PLAN_KIND, json.dumps(plan, ensure_ascii=False), cfg.model, _now())
+    return get_plan(start_date)
+
+
+def add_plan_task_to_planner(start_date: str, index: int) -> dict:
+    """Plan önerisindeki bir görevi Piyon Planner'a ekler ve planda işaretler."""
+    report = get_plan(start_date)
+    if not report or not (0 <= index < len(report["plan"]["tasks"])):
+        raise AiError("Plan önerisi bulunamadı.")
+    plan = report["plan"]
+    item = plan["tasks"][index]
+    if item.get("planner_id"):
+        return report
+    created = planner.create_task(item["title"], item["due_date"], item.get("reason", ""), item.get("priority", 5))
+    item["planner_id"] = created["id"]
+    db.update_ai_report_content(start_date, PLAN_KIND, json.dumps(plan, ensure_ascii=False))
+    return get_plan(start_date)

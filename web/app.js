@@ -12,7 +12,10 @@ const AY_ADLARI = [
   "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
 ];
 
-const PAGE_TITLES = { home: "Bugün", analytics: "Analitik", projects: "Projeler", settings: "Ayarlar" };
+const PAGE_TITLES = {
+  home: "Bugün", journal: "Günlük", notes: "Notlar", chat: "Sohbet", memory: "Hafıza",
+  analytics: "Analitik", projects: "Projeler", settings: "Ayarlar",
+};
 const FOCUS_RING_CIRCUMFERENCE = 2 * Math.PI * 40;
 
 function todayStr() {
@@ -513,6 +516,18 @@ function makeProjectControl(displayObj, color, targetSessions) {
   return wrap;
 }
 
+/** Tarayıcı sekmesi adresi: kısa gösterilir, tıklanınca sistem tarayıcısında açılır. */
+function makeUrlLink(url) {
+  const a = document.createElement("a");
+  a.className = "entry-url";
+  a.href = url;
+  a.target = "_blank"; // pywebview, _blank bağlantıları varsayılan tarayıcıda açar
+  a.rel = "noopener noreferrer";
+  a.title = url;
+  a.textContent = url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+  return a;
+}
+
 function makeEntryCard(session, opts = {}) {
   const card = document.createElement("div");
   card.className = "entry-card";
@@ -566,6 +581,8 @@ function makeEntryCard(session, opts = {}) {
     card.appendChild(sub);
   }
 
+  if (session.url) card.appendChild(makeUrlLink(session.url));
+
   if (session.text && session.text.trim()) {
     const text = document.createElement("div");
     text.className = "entry-text";
@@ -595,6 +612,7 @@ function groupSessions(sessions) {
         last.duration_s += s.duration_s;
         if (s.text && s.text.trim()) last.texts.push(s.text.trim());
         if (s.project) last.project = s.project;
+        if (!last.url && s.url) last.url = s.url;
         continue;
       }
     }
@@ -606,6 +624,7 @@ function groupSessions(sessions) {
       end_ts: s.end_ts,
       duration_s: s.duration_s,
       title: s.title,
+      url: s.url || null,
       sessions: [s],
       texts: s.text && s.text.trim() ? [s.text.trim()] : [],
     });
@@ -676,6 +695,8 @@ function makeSessionBlock(block, opts = {}) {
     card.appendChild(sub);
   }
 
+  if (block.url) card.appendChild(makeUrlLink(block.url));
+
   if (block.texts.length > 0) {
     const text = document.createElement("div");
     text.className = "entry-text";
@@ -699,6 +720,10 @@ function makeSessionBlock(block, opts = {}) {
       const row = document.createElement("div");
       row.className = "entry-raw-row";
       row.textContent = `${formatSaat(s.start_ts)} · ${s.title || ""}`;
+      if (s.url) {
+        row.appendChild(document.createTextNode(" "));
+        row.appendChild(makeUrlLink(s.url));
+      }
       rawList.appendChild(row);
     }
 
@@ -1042,7 +1067,25 @@ function renderBaseView() {
     loadProjectSummary();
   } else if (state.page === "settings") {
     loadSettingsInfo();
+    PiyonSettings.load();
+  } else if (PAGE_MODULES[state.page]) {
+    PAGE_MODULES[state.page]().load();
   }
+}
+
+// Kendi dosyasında yaşayan sayfalar (load: sayfa açılınca, leave: ayrılırken).
+// Fonksiyon olarak verilir çünkü bu modüller app.js'ten sonra yüklenir.
+const PAGE_MODULES = {
+  journal: () => PiyonJournal,
+  notes: () => PiyonNotes,
+  chat: () => PiyonChat,
+  memory: () => PiyonMemory,
+};
+
+function leavePage(page) {
+  if (page === "journal") PiyonDay.close();
+  const module = PAGE_MODULES[page] && PAGE_MODULES[page]();
+  if (module && module.leave) module.leave();
 }
 
 async function loadSettingsInfo() {
@@ -1063,6 +1106,7 @@ el.settingsOpenFolder.addEventListener("click", () => {
 el.settingsThemeBtn.addEventListener("click", () => el.themeToggle.click());
 
 function setPage(page) {
+  if (state.page !== page) leavePage(state.page);
   state.page = page;
   document.querySelectorAll(".sidebar-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.page === page);
@@ -1144,6 +1188,7 @@ el.searchClear.addEventListener("click", () => {
 el.datePrev.addEventListener("click", () => shiftDate(-1));
 el.dateNext.addEventListener("click", () => shiftDate(1));
 
+document.getElementById("ai-open").addEventListener("click", () => PiyonJournal.openFor(state.currentDate));
 el.dlMd.addEventListener("click", () => {
   window.location.href = `/api/report.md?date=${state.currentDate}`;
 });

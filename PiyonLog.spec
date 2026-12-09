@@ -6,7 +6,8 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[('web', 'web')],
-    hiddenimports=[],
+    # pystray arka ucunu çalışma anında seçtiği için PyInstaller kendisi göremez.
+    hiddenimports=['pystray._win32'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

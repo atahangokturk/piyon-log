@@ -10,14 +10,13 @@ import threading
 import time
 from datetime import datetime
 
-import psutil
-import win32gui
-import win32process
 from pynput import keyboard, mouse
 
+import active_window
 import config
 import db
 import redact
+from browser_url import UrlWatcher
 
 
 def now_iso() -> str:
@@ -26,17 +25,8 @@ def now_iso() -> str:
 
 def get_active_window():
     """Aktif pencerenin (uygulama_adi.exe, pencere_basligi) bilgisini döner."""
-    try:
-        hwnd = win32gui.GetForegroundWindow()
-        title = win32gui.GetWindowText(hwnd) or ""
-        _, pid = win32process.GetWindowThreadProcessId(hwnd)
-        try:
-            app = psutil.Process(pid).name()
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            app = "bilinmeyen.exe"
-        return (app, title)
-    except Exception:
-        return ("bilinmeyen.exe", "")
+    _, app, title = active_window.get_foreground()
+    return (app, title)
 
 
 def is_excluded(active) -> bool:
@@ -78,6 +68,7 @@ class Collector:
         self.running = False
         self._keyboard_listener = None
         self._mouse_listener = None
+        self._url_watcher = UrlWatcher() if config.CAPTURE_BROWSER_URLS else None
 
     # --- yaşam döngüsü ---
 
@@ -90,6 +81,8 @@ class Collector:
         self.last_title_change_ts = time.time()
         self.running = True
         CURRENT_INSTANCE = self
+        if self._url_watcher is not None:
+            self._url_watcher.start()
 
         self._keyboard_listener = keyboard.Listener(on_press=self._on_press)
         self._keyboard_listener.start()
@@ -119,6 +112,8 @@ class Collector:
             self._keyboard_listener.stop()
         if self._mouse_listener is not None:
             self._mouse_listener.stop()
+        if self._url_watcher is not None:
+            self._url_watcher.stop()
         with self._lock:
             self._flush_locked(self.active)
         if CURRENT_INSTANCE is self:
@@ -131,14 +126,25 @@ class Collector:
             if not self.running or self.active is None:
                 return None
             app, title = self.active
-            visible_title = "" if is_excluded(self.active) else title
+            excluded = is_excluded(self.active)
+            visible_title = "" if excluded else title
             safe_title = redact.redact(visible_title) if visible_title else ""
             return {
                 "app": app,
                 "title": safe_title,
+                "url": None if excluded else self._url_for(self.active),
                 "project": db.match_project(title) if title else None,
                 "start_ts": self.session_start,
             }
+
+    def _url_for(self, active) -> str | None:
+        """Tarayıcı sekmesiyse o sekmenin (sorgusuz) adresi, değilse None."""
+        if self._url_watcher is None or active is None:
+            return None
+        url = self._url_watcher.lookup(*active)
+        # Adres yolunda da e-posta / uzun sayı dizisi olabilir; başlık ve
+        # metinle aynı redaksiyondan geçer.
+        return redact.redact(url) if url else None
 
     # --- iç mantık ---
 
@@ -244,6 +250,7 @@ class Collector:
             safe_title = redact.redact(title)
             safe_text = redact.redact(self.buffer) if self.buffer else ""
             project = db.match_project(title)
+            url = None if is_excluded(self.active) else self._url_for(self.active)
 
             db.insert_session(
                 {
@@ -254,6 +261,7 @@ class Collector:
                     "title": safe_title,
                     "project": project,
                     "text": safe_text,
+                    "url": url,
                 }
             )
 

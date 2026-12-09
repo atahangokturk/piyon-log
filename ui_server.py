@@ -1,9 +1,11 @@
 """
-Piyon Log - lokal web paneli.
+Piyon Log - yerel web paneli sunucusu.
 
-Toplanan verileri, sunucu logu tarzında ama şık bir arayüzle canlı olarak
-gösteren, dışa hiçbir istek göndermeyen bir yerel web sunucusu. Sadece Python
-standart kütüphanesini kullanır (ek bağımlılık gerekmez).
+Paneli (web/ klasörü) ve HTTP API'yi (api.py) yalnızca bu bilgisayara,
+127.0.0.1 üzerinden sunar. Sadece Python standart kütüphanesini kullanır.
+
+Bu dosya HTTP ayrıntılarını bilir: güvenlik kontrolü, statik dosyalar,
+JSON okuma/yazma, hata kodları. Uç noktaların kendisi api.py'dedir.
 
 Kullanım:
     python ui_server.py
@@ -11,34 +13,55 @@ Kullanım:
 """
 
 import json
-import os
 import shutil
 import socket
 import subprocess
 import threading
 import webbrowser
-from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, unquote, urlparse
 
-import collector
+import api
 import config
 import db
-import digest
 
-WEB_DIR = config.BASE_DIR / "web"
+WEB_DIR = (config.BASE_DIR / "web").resolve()
 HOST = "127.0.0.1"
 PORT = 8420
+MAX_BODY_BYTES = 2 * 1024 * 1024
 
-STATIC_FILES = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/index.html": ("index.html", "text/html; charset=utf-8"),
-    "/style.css": ("style.css", "text/css; charset=utf-8"),
-    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
-    "/favicon.png": ("favicon.png", "image/png"),
-    "/report.html": ("report.html", "text/html; charset=utf-8"),
+# Yalnızca bu adreslerden gelen isteklere yanıt verilir. Host kontrolü DNS
+# rebinding'e, Origin kontrolü de başka bir web sitesinin tarayıcı
+# üzerinden bu sunucuya istek atmasına (CSRF) karşıdır. Bu ikincisi
+# önemlidir: yapay zekâ ve Planner ayarları, verinin gönderileceği adresi
+# belirler.
+_ALLOWED_HOSTS = {f"{HOST}:{PORT}", f"localhost:{PORT}"}
+_ALLOWED_ORIGINS = {f"http://{h}" for h in _ALLOWED_HOSTS}
+
+# web/ altında sunulabilecek dosya türleri; listede olmayan uzantı 404'tür.
+_CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
 }
+
+
+def set_show_window_handler(handler):
+    """piyon_log.py'nin pencereyi gösterme işlevini API'ye bağlar."""
+    api.set_show_window_handler(handler)
+
+
+def _static_path(url_path: str) -> Path | None:
+    """URL yolunu web/ içindeki bir dosyaya çevirir; dışarı çıkılamaz."""
+    rel = unquote(url_path).lstrip("/") or "index.html"
+    path = (WEB_DIR / rel).resolve()
+    if WEB_DIR not in path.parents or path.suffix not in _CONTENT_TYPES or not path.is_file():
+        return None
+    return path
 
 
 class PiyonLogHandler(BaseHTTPRequestHandler):
@@ -46,200 +69,71 @@ class PiyonLogHandler(BaseHTTPRequestHandler):
         pass  # sessiz sunucu: konsolu istek kayıtlarıyla kirletme
 
     def do_GET(self):
+        if not self._is_trusted():
+            self.send_error(403)
+            return
         parsed = urlparse(self.path)
-
-        if parsed.path in STATIC_FILES:
-            filename, content_type = STATIC_FILES[parsed.path]
-            self._serve_file(WEB_DIR / filename, content_type)
-        elif parsed.path == "/api/today":
-            self._serve_today(parsed)
-        elif parsed.path == "/api/current":
-            self._serve_current()
-        elif parsed.path == "/api/info":
-            self._serve_info()
-        elif parsed.path == "/api/search":
-            self._serve_search(parsed)
-        elif parsed.path == "/api/projects":
-            self._serve_projects()
-        elif parsed.path == "/api/projects/summary":
-            self._serve_project_summary()
-        elif parsed.path == "/api/apps/summary":
-            self._serve_app_summary()
-        elif parsed.path == "/api/daily-totals":
-            self._serve_daily_totals(parsed)
-        elif parsed.path == "/api/daily-metrics":
-            self._serve_daily_metrics(parsed)
-        elif parsed.path == "/api/project-keywords":
-            self._serve_project_keywords()
-        elif parsed.path == "/api/report.md":
-            self._serve_report_md(parsed)
-        else:
+        if parsed.path.startswith("/api/"):
+            query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+            self._dispatch(api.GET_ROUTES.get(parsed.path), api.Request(query=query))
+            return
+        path = _static_path(parsed.path)
+        if path is None:
             self.send_error(404)
+            return
+        self._write(200, path.read_bytes(), _CONTENT_TYPES[path.suffix])
 
     def do_POST(self):
-        parsed = urlparse(self.path)
-        if parsed.path == "/api/session/update":
-            self._update_session()
-        elif parsed.path == "/api/project-keywords/add":
-            self._add_project_keyword()
-        elif parsed.path == "/api/project-keywords/delete":
-            self._delete_project_keyword()
-        elif parsed.path == "/api/open-data-folder":
-            self._open_data_folder()
+        if not self._is_trusted():
+            self.send_error(403)
+            return
+        try:
+            body = self._read_json_body()
+        except (ValueError, UnicodeDecodeError):
+            self.send_error(400)
+            return
+        self._dispatch(api.POST_ROUTES.get(urlparse(self.path).path), api.Request(body=body))
+
+    def _dispatch(self, handler, request):
+        if handler is None:
+            self.send_error(404)
+            return
+        try:
+            result = handler(request)
+        except api.BadRequest:
+            self.send_error(400)
+            return
+        except api.USER_ERRORS as e:
+            result = {"ok": False, "error": str(e)}
+
+        if isinstance(result, api.Raw):
+            self._write(200, result.body, result.content_type, result.headers)
         else:
-            self.send_error(404)
+            body = json.dumps(result, ensure_ascii=False, default=str).encode("utf-8")
+            self._write(200, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
 
-    def _read_json_body(self):
+    def _is_trusted(self) -> bool:
+        if self.headers.get("Host") not in _ALLOWED_HOSTS:
+            return False
+        origin = self.headers.get("Origin")
+        return origin is None or origin in _ALLOWED_ORIGINS
+
+    def _read_json_body(self) -> dict:
         length = int(self.headers.get("Content-Length", 0))
-        raw = self.rfile.read(length) if length else b"{}"
-        return json.loads(raw or b"{}")
+        if length > MAX_BODY_BYTES:
+            raise ValueError("gövde çok büyük")
+        raw = self.rfile.read(length) if length else b""
+        data = json.loads(raw or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("gövde bir JSON nesnesi olmalı")
+        return data
 
-    def _send_json(self, payload, status=200):
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    def _write(self, status: int, body: bytes, content_type: str, headers: dict | None = None):
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _serve_file(self, path: Path, content_type: str):
-        try:
-            data = path.read_bytes()
-        except FileNotFoundError:
-            self.send_error(404)
-            return
-        self.send_response(200)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def _serve_today(self, parsed):
-        qs = parse_qs(parsed.query)
-        date_str = qs.get("date", [date.today().isoformat()])[0]
-
-        sessions = db.get_sessions_for_day(date_str)
-        project_totals = db.get_project_totals(date_str)
-        app_totals = db.get_app_totals(date_str)
-        toplam_sure = sum(s["duration_s"] for s in sessions)
-        focus = digest.compute_focus(sessions)
-
-        payload = {
-            "date": date_str,
-            "sessions": sessions,
-            "project_totals": project_totals,
-            "app_totals": app_totals,
-            "toplam_sure": toplam_sure,
-            **focus,
-        }
-        self._send_json(payload)
-
-    def _serve_current(self):
-        state = collector.get_current_state()
-        self._send_json({"active": state is not None, "current": state})
-
-    def _serve_info(self):
-        self._send_json(
-            {
-                "version": config.APP_VERSION,
-                "data_dir": str(config.DB_PATH.parent),
-                "encrypted": True,
-            }
-        )
-
-    def _open_data_folder(self):
-        try:
-            os.startfile(str(config.DB_PATH.parent))
-            self._send_json({"ok": True})
-        except Exception:
-            self._send_json({"ok": False}, status=500)
-
-    def _serve_search(self, parsed):
-        qs = parse_qs(parsed.query)
-        query = qs.get("q", [""])[0].strip()
-        project = qs.get("project", [""])[0].strip()
-        app = qs.get("app", [""])[0].strip()
-
-        if not query and not project and not app:
-            self._send_json({"query": "", "sessions": []})
-            return
-
-        sessions = db.search_sessions(query=query or None, project=project or None, app=app or None)
-        self._send_json({"query": query, "project": project, "app": app, "sessions": sessions})
-
-    def _serve_projects(self):
-        names = sorted({row["project"] for row in db.get_project_keywords()})
-        self._send_json({"projects": names})
-
-    def _serve_project_summary(self):
-        self._send_json({"projects": db.get_project_summary()})
-
-    def _serve_app_summary(self):
-        self._send_json({"apps": db.get_app_summary()})
-
-    def _serve_daily_totals(self, parsed):
-        qs = parse_qs(parsed.query)
-        days = int(qs.get("days", ["30"])[0])
-        self._send_json({"days": db.get_daily_totals(days)})
-
-    def _serve_daily_metrics(self, parsed):
-        qs = parse_qs(parsed.query)
-        days = int(qs.get("days", ["14"])[0])
-        self._send_json({"days": db.get_daily_metrics(days)})
-
-    def _serve_project_keywords(self):
-        self._send_json({"keywords": db.get_project_keywords()})
-
-    def _add_project_keyword(self):
-        try:
-            data = self._read_json_body()
-            keyword = str(data["keyword"]).strip()
-            project = str(data["project"]).strip()
-            if not keyword or not project:
-                raise ValueError
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError):
-            self.send_error(400)
-            return
-
-        db.add_project_keyword(keyword, project)
-        updated = db.apply_keyword_retroactively(keyword, project)
-        self._send_json({"ok": True, "updated": updated})
-
-    def _delete_project_keyword(self):
-        try:
-            data = self._read_json_body()
-            keyword_id = int(data["id"])
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError):
-            self.send_error(400)
-            return
-
-        db.delete_project_keyword(keyword_id)
-        self._send_json({"ok": True})
-
-    def _update_session(self):
-        try:
-            data = self._read_json_body()
-            session_id = int(data["id"])
-            project = (data.get("project") or "").strip() or None
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError):
-            self.send_error(400)
-            return
-
-        db.update_session_project(session_id, project)
-        self._send_json({"ok": True})
-
-    def _serve_report_md(self, parsed):
-        qs = parse_qs(parsed.query)
-        date_str = qs.get("date", [date.today().isoformat()])[0]
-
-        markdown = digest.generate_report(date_str)
-        body = markdown.encode("utf-8")
-
-        self.send_response(200)
-        self.send_header("Content-Type", "text/markdown; charset=utf-8")
-        self.send_header("Content-Disposition", f'attachment; filename="piyon-log-{date_str}.md"')
         self.send_header("Content-Length", str(len(body)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 

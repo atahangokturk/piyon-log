@@ -2,35 +2,40 @@
 Piyon Log - birleşik giriş noktası.
 
 Toplayıcıyı arka plan iş parçacığında, canlı web panelini de aynı süreç
-içinde başlatır — ve paneli tarayıcıda değil, **kendi programımıza ait
-gerçek bir pencerede** (pywebview + WebView2) gösterir. Böylece görev
-çubuğunda Edge'in değil, Piyon Log'un kendi simgesi görünür. `.exe`
-paketlemesi (PyInstaller) bu dosyayı hedef alır.
+içinde başlatır ve paneli kendi penceremizde (pywebview + WebView2)
+gösterir. `.exe` paketlemesi (PyInstaller) bu dosyayı hedef alır.
 
-Tek örnek kilidi hem toplayıcıyı hem paneli kapsar: uygulama zaten
-çalışıyorsa ikinci bir kopya açmaz, sadece mevcut pencereyi öne getirir.
+Yaşam döngüsü:
+- Saatin yanında (sistem tepsisi) bir simge durur; kayıt sürdüğü sürece
+  oradadır.
+- Pencereyi kapatmak uygulamayı KAPATMAZ, sadece gizler; kayıt sürer.
+  Tamamen çıkmak için tepsi simgesi -> "Çıkış".
+- Tek örnek kilidi: uygulama zaten çalışıyorsa ikinci bir kopya açılmaz,
+  çalışan kopyanın penceresi öne getirilir.
 
 Kullanım:
     python piyon_log.py
     -> Toplayıcı arka planda başlar, panel kendi penceresinde açılır.
     python piyon_log.py --background
-    -> Pencere açmadan sessizce başlar (bilgisayar açılışı için).
+    -> Pencere gizli başlar, sadece tepsi simgesi görünür (bilgisayar açılışı için).
 """
 
 import os
 import sys
 import threading
-import time
 from http.server import ThreadingHTTPServer
 
 import psutil
+import requests
 import win32con
 import win32gui
 
 import config
 import db
 import ui_server
+from auto_summary import AutoSummarizer
 from collector import Collector
+from tray import TrayIcon
 
 LOCK_PATH = config.DB_PATH.parent / "app.lock"
 WINDOW_TITLE = "Piyon Log"
@@ -57,20 +62,71 @@ def _release_lock():
         pass
 
 
-def _run_collector():
-    Collector().start()
-
-
-def _focus_existing_window() -> bool:
-    """Zaten açık bir Piyon Log penceresi varsa öne getirir."""
+def _show_running_instance(url: str):
+    """Zaten çalışan kopyanın penceresini (gizli olsa bile) öne getirir."""
     try:
-        hwnd = win32gui.FindWindow(None, WINDOW_TITLE)
-        if not hwnd:
-            return False
+        requests.post(url + "api/window/show", timeout=3).raise_for_status()
+        return
+    except requests.RequestException:
+        pass
+
+    # Eski sürümle çalışan bir kopya olabilir: pencereyi başlığından bul.
+    hwnd = win32gui.FindWindow(None, WINDOW_TITLE)
+    if hwnd:
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
         win32gui.SetForegroundWindow(hwnd)
-        return True
-    except Exception:
+    else:
+        ui_server.open_app_window(url)
+
+
+class DesktopApp:
+    """Panel penceresi + tepsi simgesi; ikisinin birbirini nasıl etkilediği burada."""
+
+    def __init__(self, url: str, start_hidden: bool):
+        self._url = url
+        self._start_hidden = start_hidden
+        self._quitting = False
+        self._window = None
+        self._tray = TrayIcon(on_open=self.show, on_quit=self.quit)
+
+    def run(self):
+        """Pencere kapanana kadar (tepsiden "Çıkış") ana iş parçacığını tutar."""
+        import webview
+
+        self._window = webview.create_window(
+            WINDOW_TITLE,
+            self._url,
+            width=1180,
+            height=760,
+            min_size=(760, 480),
+            hidden=self._start_hidden,
+        )
+        self._window.events.closing += self._on_closing
+        ui_server.set_show_window_handler(self.show)
+        self._tray.start()
+        try:
+            webview.start()
+        finally:
+            ui_server.set_show_window_handler(None)
+            self._tray.stop()
+
+    def show(self):
+        if self._window is None or self._quitting:
+            return
+        self._window.show()
+        self._window.restore()
+
+    def quit(self):
+        self._quitting = True
+        if self._window is not None:
+            self._window.destroy()
+
+    def _on_closing(self):
+        """Pencerenin X'i uygulamayı kapatmaz, gizler. False dönmek kapanmayı iptal eder."""
+        if self._quitting:
+            return True
+        self._window.hide()
+        self._tray.show_background_hint_once()
         return False
 
 
@@ -85,39 +141,27 @@ def main():
 
     if not _acquire_lock():
         print("[Piyon Log] Uygulama zaten çalışıyor, pencere öne getiriliyor.")
-        if not _focus_existing_window():
-            # Pencere bulunamadıysa (ör. arka plan modunda çalışıyordu) yedek olarak
-            # tarayıcıda aç.
-            ui_server.open_app_window(url)
+        _show_running_instance(url)
         return
 
+    server = None
+    collector = Collector()
+    auto_summary = AutoSummarizer()
     try:
-        threading.Thread(target=_run_collector, daemon=True).start()
-
         db.init_db()
+        threading.Thread(target=collector.start, name="piyon-collector", daemon=True).start()
+
         server = ThreadingHTTPServer((ui_server.HOST, ui_server.PORT), ui_server.PiyonLogHandler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, name="piyon-http", daemon=True).start()
         print(f"[Piyon Log] Uygulama çalışıyor: {url}")
+        auto_summary.start()
 
-        if background:
-            print("[Piyon Log] Arka planda başlatıldı, pencere açılmadı.")
-            try:
-                while True:
-                    time.sleep(3600)
-            except KeyboardInterrupt:
-                pass
-        else:
-            # pywebview'i sadece pencere açılacaksa içe aktarıyoruz; arka plan
-            # modunda gereksiz GUI arka ucu başlatma maliyetinden kaçınır.
-            import webview
-
-            webview.create_window(
-                WINDOW_TITLE, url, width=1180, height=760, min_size=(760, 480)
-            )
-            webview.start()
-
-        server.shutdown()
+        DesktopApp(url, start_hidden=background).run()
     finally:
+        auto_summary.stop()
+        collector.stop()  # açık oturum kaybolmasın, veritabanına yazılsın
+        if server is not None:
+            server.shutdown()
         _release_lock()
         print("[Piyon Log] Uygulama durduruldu.")
 

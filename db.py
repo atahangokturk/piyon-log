@@ -8,6 +8,7 @@ hesabına DPAPI ile bağlı olarak saklanır.
 
 import shutil
 import sqlite3  # sadece eski düz-metin veritabanını taşımak için kullanılır
+import threading
 from contextlib import contextmanager
 from datetime import date, timedelta
 
@@ -25,7 +26,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     app        TEXT,               -- ör. blender.exe, chrome.exe
     title      TEXT,               -- pencere başlığı (redakte edilmiş)
     project    TEXT,               -- eşleşen Piyon projesi (yoksa NULL)
-    text       TEXT                -- o oturumda yazılan redakte metin (yoksa boş)
+    text       TEXT,               -- o oturumda yazılan redakte metin (yoksa boş)
+    url        TEXT                -- tarayıcı sekmesinin adresi, sorgusuz (yoksa NULL)
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_start ON sessions(start_ts);
@@ -35,7 +37,68 @@ CREATE TABLE IF NOT EXISTS project_keywords (
     keyword TEXT NOT NULL UNIQUE,   -- pencere başlığında aranan anahtar kelime (küçük harf)
     project TEXT NOT NULL           -- eşleşince atanacak proje adı
 );
+
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ai_reports (
+    date       TEXT NOT NULL,       -- raporun ait olduğu gün (haftalıkta: son gün)
+    kind       TEXT NOT NULL,       -- 'day' | 'week'
+    content    TEXT NOT NULL,       -- modelin markdown çıktısı
+    model      TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (date, kind)
+);
+
+CREATE TABLE IF NOT EXISTS journal_notes (
+    date       TEXT PRIMARY KEY,    -- YYYY-MM-DD
+    content    TEXT NOT NULL,       -- kullanıcının kendi notu (markdown)
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    title      TEXT NOT NULL DEFAULT '',
+    content    TEXT NOT NULL DEFAULT '',   -- markdown
+    pinned     INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_facts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    category   TEXT NOT NULL,      -- 'kisi' | 'proje' | 'tercih' | 'hedef' | 'diger'
+    content    TEXT NOT NULL,
+    source     TEXT,               -- 'elle' | 'ozet:2026-12-08' | 'sohbet:3' ...
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    title      TEXT NOT NULL DEFAULT 'Yeni sohbet',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL,
+    role       TEXT NOT NULL,      -- 'user' | 'assistant'
+    content    TEXT NOT NULL,
+    extra      TEXT,               -- JSON: görev önerileri vb.
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id);
 """
+
+# Eski veritabanlarına sonradan eklenen sütunlar: (tablo, sütun, tip).
+_ADDED_COLUMNS = [
+    ("sessions", "url", "TEXT"),
+]
 
 
 def _seed_project_keywords():
@@ -101,20 +164,75 @@ def _migrate_plaintext_to_encrypted(key: str):
     tmp_path.rename(path)
 
 
-@contextmanager
-def get_connection():
-    """DB dosyasının bulunduğu klasörün var olduğundan emin olup şifreli bağlantı açar."""
-    config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    key = crypto_key.get_or_create_key()
+# --- bağlantı havuzu ---
+#
+# Şifreli bağlantı açmak pahalıdır: SQLCipher her açılışta anahtarı
+# PBKDF2 ile türetir (~0,3 sn). Panelin tek bir isteği birkaç sorgu
+# yaptığı için bağlantılar kapatılmaz, küçük bir havuzda tekrar kullanılır.
+# Bir bağlantıyı aynı anda yalnızca onu havuzdan alan iş parçacığı kullanır.
 
-    conn = sqlcipher.connect(str(config.DB_PATH))
+POOL_SIZE = 4
+_pool_lock = threading.Lock()
+_pool: list = []  # boşta bekleyen açık bağlantılar
+_pool_path: str | None = None  # havuzdaki bağlantıların dosyası
+
+
+def _open_connection():
+    key = crypto_key.get_or_create_key()
+    conn = sqlcipher.connect(str(config.DB_PATH), check_same_thread=False)
     # PRAGMA parametreli sorguyu desteklemez; anahtar secrets.token_hex ile
     # üretildiği için yalnızca [0-9a-f] içerir, doğrudan gömülmesi güvenlidir.
     conn.execute(f'PRAGMA key = "{key}"')
+    return conn
+
+
+def close_pool():
+    """Havuzdaki bütün bağlantıları kapatır (ör. dosya taşınmadan önce)."""
+    with _pool_lock:
+        idle = _pool[:]
+        _pool.clear()
+    for conn in idle:
+        conn.close()
+
+
+def _release(conn, path: str):
+    """Bağlantıyı temiz hâlde havuza geri koyar; olmuyorsa kapatır."""
+    try:
+        if conn.in_transaction:
+            conn.rollback()  # commit edilmemiş iş, eskiden close() ile de atılırdı
+        conn.row_factory = None
+    except sqlcipher.Error:
+        conn.close()
+        return
+    with _pool_lock:
+        if path == _pool_path and len(_pool) < POOL_SIZE:
+            _pool.append(conn)
+            return
+    conn.close()
+
+
+@contextmanager
+def get_connection():
+    """Şifreli bir bağlantı verir (havuzdan ya da yeni açarak)."""
+    config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    global _pool_path
+    path = str(config.DB_PATH)
+    conn = None
+    stale = []
+    with _pool_lock:
+        if _pool_path != path:  # testler gibi, dosya yolu değiştiyse
+            stale, _pool[:] = _pool[:], []
+            _pool_path = path
+        if _pool:
+            conn = _pool.pop()
+    for old in stale:
+        old.close()
+    if conn is None:
+        conn = _open_connection()
     try:
         yield conn
     finally:
-        conn.close()
+        _release(conn, path)
 
 
 def init_db():
@@ -126,6 +244,7 @@ def init_db():
     """
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     key = crypto_key.get_or_create_key()
+    close_pool()  # taşıma dosyayı değiştirebilir
     _migrate_plaintext_to_encrypted(key)
 
     with get_connection() as conn:
@@ -134,25 +253,34 @@ def init_db():
         )
         is_first_run = cur.fetchone() is None
         conn.executescript(SCHEMA)
+        _add_missing_columns(conn)
         conn.commit()
 
     if is_first_run:
         _seed_project_keywords()
 
 
+def _add_missing_columns(conn):
+    """Önceki sürümlerden gelen tablolara yeni sütunları ekler (veri silinmez)."""
+    for table, column, col_type in _ADDED_COLUMNS:
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
+
+
 def insert_session(session: dict):
     """Tek bir oturumu veritabanına yazar.
 
     session dict anahtarları: start_ts, end_ts, duration_s, app, title,
-    project, text
+    project, text, url (url opsiyonel)
     """
     with get_connection() as conn:
         conn.execute(
             """
-            INSERT INTO sessions (start_ts, end_ts, duration_s, app, title, project, text)
-            VALUES (:start_ts, :end_ts, :duration_s, :app, :title, :project, :text)
+            INSERT INTO sessions (start_ts, end_ts, duration_s, app, title, project, text, url)
+            VALUES (:start_ts, :end_ts, :duration_s, :app, :title, :project, :text, :url)
             """,
-            session,
+            {"url": None, **session},
         )
         conn.commit()
 
@@ -218,9 +346,9 @@ def search_sessions(
     params: list = []
 
     if query:
-        conditions.append("(text LIKE ? OR title LIKE ?)")
+        conditions.append("(text LIKE ? OR title LIKE ? OR url LIKE ?)")
         like = f"%{query}%"
-        params.extend([like, like])
+        params.extend([like, like, like])
 
     if project:
         if project == "Diğer":
@@ -426,3 +554,352 @@ def get_project_summary():
             }
             for row in cur.fetchall()
         ]
+
+
+# --- ayarlar (anahtar/değer) ---
+
+
+def get_settings(prefix: str = "") -> dict:
+    """Belirtilen önekle başlayan tüm ayarları döner: {anahtar: değer}."""
+    with get_connection() as conn:
+        cur = conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (f"{prefix}%",))
+        return {row[0]: row[1] for row in cur.fetchall()}
+
+
+def set_settings(values: dict):
+    """Birden fazla ayarı tek seferde yazar (varsa üzerine)."""
+    with get_connection() as conn:
+        conn.executemany(
+            """
+            INSERT INTO settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            list(values.items()),
+        )
+        conn.commit()
+
+
+# --- yapay zekâ raporları ---
+
+
+def get_ai_report(date_str: str, kind: str):
+    """Kaydedilmiş bir yapay zekâ raporunu döner; yoksa None."""
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        cur = conn.execute(
+            "SELECT date, kind, content, model, created_at FROM ai_reports WHERE date = ? AND kind = ?",
+            (date_str, kind),
+        )
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+
+def save_ai_report(date_str: str, kind: str, content: str, model: str, created_at: str):
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO ai_reports (date, kind, content, model, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(date, kind) DO UPDATE SET
+                content = excluded.content,
+                model = excluded.model,
+                created_at = excluded.created_at
+            """,
+            (date_str, kind, content, model, created_at),
+        )
+        conn.commit()
+
+
+def get_ai_reports_between(start: str, end: str, kind: str = "day") -> dict:
+    """[start, end] aralığındaki raporlar: {tarih: rapor}."""
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        cur = conn.execute(
+            """
+            SELECT date, kind, content, model, created_at FROM ai_reports
+            WHERE kind = ? AND date BETWEEN ? AND ?
+            """,
+            (kind, start, end),
+        )
+        return {row["date"]: dict(row) for row in cur.fetchall()}
+
+
+def update_ai_report_content(date_str: str, kind: str, content: str) -> bool:
+    """Kullanıcının elle düzelttiği özeti kaydeder. Rapor yoksa False döner."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE ai_reports SET content = ? WHERE date = ? AND kind = ?",
+            (content, date_str, kind),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+# --- günlük notları ---
+
+
+def get_note(date_str: str):
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        row = conn.execute(
+            "SELECT date, content, updated_at FROM journal_notes WHERE date = ?", (date_str,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_notes_between(start: str, end: str) -> dict:
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        cur = conn.execute(
+            "SELECT date, content, updated_at FROM journal_notes WHERE date BETWEEN ? AND ?",
+            (start, end),
+        )
+        return {row["date"]: dict(row) for row in cur.fetchall()}
+
+
+def save_note(date_str: str, content: str, updated_at: str):
+    """Notu kaydeder. Boş not, satırı silmez; boş içerikle saklanır (geri alınabilsin)."""
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO journal_notes (date, content, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(date) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at
+            """,
+            (date_str, content, updated_at),
+        )
+        conn.commit()
+
+
+def get_day_overviews(start: str, end: str) -> dict:
+    """[start, end] aralığındaki her gün için özet: toplam süre, oturum
+    sayısı, odaklı süre ve en çok zaman ayrılan proje. Kaydı olmayan gün
+    sonuçta yer almaz. {tarih: {...}}"""
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            SELECT substr(start_ts, 1, 10) AS gun,
+                   SUM(duration_s),
+                   COUNT(*),
+                   SUM(CASE WHEN duration_s >= ? THEN duration_s ELSE 0 END)
+            FROM sessions
+            WHERE substr(start_ts, 1, 10) BETWEEN ? AND ?
+            GROUP BY gun
+            """,
+            (config.FOCUS_MIN_SESSION_S, start, end),
+        )
+        days = {
+            row[0]: {
+                "total_seconds": row[1],
+                "session_count": row[2],
+                "focus_seconds": row[3],
+                "top_project": None,
+            }
+            for row in cur.fetchall()
+        }
+
+        cur = conn.execute(
+            """
+            SELECT substr(start_ts, 1, 10) AS gun, project, SUM(duration_s) AS toplam
+            FROM sessions
+            WHERE project IS NOT NULL AND substr(start_ts, 1, 10) BETWEEN ? AND ?
+            GROUP BY gun, project
+            ORDER BY toplam ASC
+            """,
+            (start, end),
+        )
+        for gun, project, _total in cur.fetchall():
+            if gun in days:
+                days[gun]["top_project"] = project  # artan sırada: sonuncu en büyüğü
+    return days
+
+
+def search_journal_notes(query: str, limit: int = 50) -> list:
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        cur = conn.execute(
+            """
+            SELECT date, content, updated_at FROM journal_notes
+            WHERE content != '' AND content LIKE ?
+            ORDER BY date DESC LIMIT ?
+            """,
+            (f"%{query}%", limit),
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+
+def list_journal_notes(limit: int = 500) -> list:
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        cur = conn.execute(
+            "SELECT date, content, updated_at FROM journal_notes WHERE TRIM(content) != '' ORDER BY date DESC LIMIT ?",
+            (limit,),
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+
+# --- serbest notlar (bir güne bağlı olmayan) ---
+
+
+def list_notes(query: str | None = None) -> list:
+    sql = "SELECT id, title, content, pinned, created_at, updated_at FROM notes"
+    params: list = []
+    if query:
+        sql += " WHERE title LIKE ? OR content LIKE ?"
+        params = [f"%{query}%", f"%{query}%"]
+    sql += " ORDER BY pinned DESC, updated_at DESC"
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        return [dict(row) for row in conn.execute(sql, params).fetchall()]
+
+
+def get_free_note(note_id: int):
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        row = conn.execute(
+            "SELECT id, title, content, pinned, created_at, updated_at FROM notes WHERE id = ?", (note_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def create_free_note(title: str, content: str, now: str) -> int:
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO notes (title, content, pinned, created_at, updated_at) VALUES (?, ?, 0, ?, ?)",
+            (title, content, now, now),
+        )
+        conn.commit()
+        return cur.lastrowid
+
+
+def update_free_note(note_id: int, fields: dict, now: str) -> bool:
+    allowed = {k: v for k, v in fields.items() if k in ("title", "content", "pinned")}
+    if not allowed:
+        return False
+    sets = ", ".join(f"{k} = ?" for k in allowed)
+    with get_connection() as conn:
+        cur = conn.execute(
+            f"UPDATE notes SET {sets}, updated_at = ? WHERE id = ?",
+            [*allowed.values(), now, note_id],
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def delete_free_note(note_id: int):
+    """Kullanıcının kendi açıkça sildiği serbest not (aktivite kaydı değildir)."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+        conn.commit()
+
+
+# --- hafıza ---
+
+
+def list_memory_facts() -> list:
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        cur = conn.execute(
+            "SELECT id, category, content, source, created_at, updated_at FROM memory_facts ORDER BY category, id"
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+
+def add_memory_fact(category: str, content: str, source: str, now: str) -> int:
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO memory_facts (category, content, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (category, content, source, now, now),
+        )
+        conn.commit()
+        return cur.lastrowid
+
+
+def update_memory_fact(fact_id: int, category: str, content: str, source: str, now: str) -> bool:
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE memory_facts SET category = ?, content = ?, source = ?, updated_at = ? WHERE id = ?",
+            (category, content, source, now, fact_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def delete_memory_fact(fact_id: int):
+    with get_connection() as conn:
+        conn.execute("DELETE FROM memory_facts WHERE id = ?", (fact_id,))
+        conn.commit()
+
+
+# --- sohbet ---
+
+
+def list_chat_sessions() -> list:
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        cur = conn.execute("SELECT id, title, created_at, updated_at FROM chat_sessions ORDER BY updated_at DESC")
+        return [dict(row) for row in cur.fetchall()]
+
+
+def create_chat_session(title: str, now: str) -> int:
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO chat_sessions (title, created_at, updated_at) VALUES (?, ?, ?)", (title, now, now)
+        )
+        conn.commit()
+        return cur.lastrowid
+
+
+def update_chat_session(session_id: int, now: str, title: str | None = None):
+    with get_connection() as conn:
+        if title is None:
+            conn.execute("UPDATE chat_sessions SET updated_at = ? WHERE id = ?", (now, session_id))
+        else:
+            conn.execute("UPDATE chat_sessions SET title = ?, updated_at = ? WHERE id = ?", (title, now, session_id))
+        conn.commit()
+
+
+def delete_chat_session(session_id: int):
+    """Kullanıcının açıkça sildiği sohbet (aktivite kaydı değildir)."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
+        conn.commit()
+
+
+def get_chat_messages(session_id: int, limit: int = 200) -> list:
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        cur = conn.execute(
+            """
+            SELECT id, session_id, role, content, extra, created_at FROM (
+                SELECT * FROM chat_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?
+            ) ORDER BY id ASC
+            """,
+            (session_id, limit),
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+
+def add_chat_message(session_id: int, role: str, content: str, extra: str | None, now: str) -> int:
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO chat_messages (session_id, role, content, extra, created_at) VALUES (?, ?, ?, ?, ?)",
+            (session_id, role, content, extra, now),
+        )
+        conn.commit()
+        return cur.lastrowid
+
+
+def update_chat_message_extra(message_id: int, extra: str):
+    with get_connection() as conn:
+        conn.execute("UPDATE chat_messages SET extra = ? WHERE id = ?", (extra, message_id))
+        conn.commit()
+
+
+def get_chat_message(message_id: int):
+    with get_connection() as conn:
+        conn.row_factory = sqlcipher.Row
+        row = conn.execute(
+            "SELECT id, session_id, role, content, extra, created_at FROM chat_messages WHERE id = ?", (message_id,)
+        ).fetchone()
+        return dict(row) if row else None

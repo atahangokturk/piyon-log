@@ -5,3 +5,6 @@ pynput
 requests
 pywebview
 sqlcipher3
+pystray
+Pillow
+uiautomation

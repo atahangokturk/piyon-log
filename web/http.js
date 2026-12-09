@@ -1,0 +1,95 @@
+// Piyon Log - panel sunucusuyla konuşan küçük yardımcılar.
+// Sunucu kullanıcıya gösterilebilir hataları {"ok": false, "error": "..."}
+// olarak döner; burada hepsi Error'a çevrilir ki sayfalar tek bir
+// try/catch ile mesajı gösterebilsin.
+
+const PiyonHttp = (() => {
+  async function parse(res) {
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      throw new Error(res.ok ? "Sunucudan geçersiz yanıt geldi." : `Geçersiz istek (${res.status}).`);
+    }
+    if (!res.ok || (data && data.ok === false)) {
+      throw new Error((data && data.error) || "Sunucu hatası.");
+    }
+    return data;
+  }
+
+  async function get(url, params) {
+    const qs = params ? `?${new URLSearchParams(params)}` : "";
+    let res;
+    try {
+      res = await fetch(url + qs, { cache: "no-store" });
+    } catch (e) {
+      throw new Error("Panel sunucusuna ulaşılamadı.");
+    }
+    return parse(res);
+  }
+
+  async function post(url, body = {}) {
+    let res;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch (e) {
+      throw new Error("Panel sunucusuna ulaşılamadı.");
+    }
+    return parse(res);
+  }
+
+  return { get, post };
+})();
+
+/** Panelin kullandığı uç noktalar (tek yerde; bkz. api.py). */
+const PiyonApi = (() => {
+  const { get, post } = PiyonHttp;
+  return {
+    // yapay zekâ
+    aiConfig: () => get("/api/ai/config"),
+    saveAiConfig: (body) => post("/api/ai/config", body),
+    saveAiOptions: (body) => post("/api/ai/options", body),
+    testAi: () => post("/api/ai/test"),
+    summarize: (kind, date) => post("/api/ai/report", { kind, date }).then((d) => d.report),
+    editReport: (kind, date, content) => post("/api/ai/report/edit", { kind, date, content }).then((d) => d.report),
+    plan: (start) => get("/api/ai/plan", { start }).then((d) => d.plan),
+    makePlan: (start) => post("/api/ai/plan", { start }).then((d) => d.plan),
+    addPlanTask: (start, index) => post("/api/ai/plan/add", { start, index }).then((d) => d.plan),
+
+    // günlük
+    journalRange: (start, end) => get("/api/journal/range", { start, end }),
+    saveJournalNote: (date, content) => post("/api/journal/note", { date, content }),
+
+    // Piyon Planner
+    plannerConfig: () => get("/api/planner/config"),
+    savePlannerConfig: (body) => post("/api/planner/config", body),
+    testPlanner: () => post("/api/planner/test"),
+    plannerOverview: () => get("/api/planner/overview"),
+    addPlannerTask: (title, dueDate, description = "") =>
+      post("/api/planner/task", { title, due_date: dueDate, description }).then((d) => d.task),
+
+    // notlar
+    notes: (q) => get("/api/notes", q ? { q } : null).then((d) => d.notes),
+    note: (kind, id) => get("/api/notes/item", { kind, id }).then((d) => d.note),
+    createNote: (title = "", content = "") => post("/api/notes/create", { title, content }).then((d) => d.note),
+    updateNote: (id, fields) => post("/api/notes/update", { id, ...fields }),
+    deleteNote: (id) => post("/api/notes/delete", { id }),
+
+    // hafıza
+    memory: () => get("/api/memory"),
+    addMemory: (category, content) => post("/api/memory/add", { category, content }),
+    updateMemory: (id, category, content) => post("/api/memory/update", { id, category, content }),
+    deleteMemory: (id) => post("/api/memory/delete", { id }),
+
+    // sohbet
+    chatSessions: () => get("/api/chat/sessions").then((d) => d.sessions),
+    chatMessages: (session) => get("/api/chat/messages", { session }).then((d) => d.messages),
+    chatSend: (sessionId, text) => post("/api/chat/send", { session_id: sessionId, text }),
+    chatDelete: (sessionId) => post("/api/chat/delete", { session_id: sessionId }),
+    chatProposal: (messageId, index) => post("/api/chat/proposal", { message_id: messageId, index }),
+  };
+})();
