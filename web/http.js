@@ -54,7 +54,9 @@ const PiyonApi = (() => {
     saveAiConfig: (body) => post("/api/ai/config", body),
     saveAiOptions: (body) => post("/api/ai/options", body),
     testAi: () => post("/api/ai/test"),
-    summarize: (kind, date) => post("/api/ai/report", { kind, date }).then((d) => d.report),
+    messageSources: () => get("/api/ai/sources"),
+    // kind: day | week | month (özet) ya da diary (günlük yazısı)
+    generateReport: (kind, date) => post("/api/ai/report", { kind, date }).then((d) => d.report),
     editReport: (kind, date, content) => post("/api/ai/report/edit", { kind, date, content }).then((d) => d.report),
     plan: (start) => get("/api/ai/plan", { start }).then((d) => d.plan),
     makePlan: (start) => post("/api/ai/plan", { start }).then((d) => d.plan),
@@ -68,6 +70,9 @@ const PiyonApi = (() => {
     plannerConfig: () => get("/api/planner/config"),
     savePlannerConfig: (body) => post("/api/planner/config", body),
     testPlanner: () => post("/api/planner/test"),
+    connectPlanner: () => post("/api/planner/connect"),
+    disconnectPlanner: () => post("/api/planner/disconnect"),
+    plannerBoards: () => get("/api/planner/boards").then((d) => d.boards),
     plannerOverview: () => get("/api/planner/overview"),
     addPlannerTask: (title, dueDate, description = "") =>
       post("/api/planner/task", { title, due_date: dueDate, description }).then((d) => d.task),

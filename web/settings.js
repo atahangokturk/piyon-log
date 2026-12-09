@@ -1,7 +1,9 @@
 // Piyon Log - Ayarlar sayfasının bağlantı bölümleri:
 //   Yapay zekâ     sağlayıcı (Ollama / DeepSeek / özel), model, anahtar ve
 //                  aç/kapa seçenekleri (metin gönder, otomatik özet, hafıza)
-//   Piyon Planner  API adresi, anahtar, kullanıcı (ve isteğe bağlı pano)
+//   Günlük yazısı  hangi uygulama / sitede yazdıklarım günlüğe katılsın
+//                  (WhatsApp, Telegram…) ve kendiliğinden yazılsın mı
+//   Piyon Planner  tek tıkla bağlanma (tarayıcıda onay), hesap ve pano seçimi
 // Anahtarlar panele hiçbir zaman geri gönderilmez; sadece "kayıtlı" bilgisi
 // gelir. Sürüm / veri klasörü / tema kısmı app.js'tedir.
 
@@ -109,58 +111,226 @@ const PiyonSettings = (() => {
     }
   });
 
+  // --- günlük yazısı: yazdıklarımın kaynakları ---
+  // Seçim (ve "kendiliğinden yaz") değişir değişmez kaydedilir.
+
+  const { el } = PiyonCards;
+  const src = {
+    list: $("src-list"),
+    autoDiary: $("ai-auto-diary"),
+    privacy: $("src-privacy"),
+    feedback: $("src-feedback"),
+  };
+  let lookbackDays = 30;
+
+  const KIND_TAGS = { note: "Piyon Log", site: "site", app: "uygulama" };
+
+  function amount(chars) {
+    return chars >= 1000 ? `${Math.round(chars / 1000)} bin karakter` : `${chars} karakter`;
+  }
+
+  function sourceRow(s) {
+    const row = el("label", "src-row");
+    const box = el("input");
+    box.type = "checkbox";
+    box.value = s.id;
+    box.checked = s.selected;
+    box.addEventListener("change", () => saveOptions({ message_sources: selectedSources() }));
+    const usage = s.days ? `son ${lookbackDays} günde ${s.days} gün · ${amount(s.chars)}` : `son ${lookbackDays} günde yazı yok`;
+    // sitede alan adı yazılır (adı farklıysa); uygulamada exe adı sadece ipucunda
+    const meta = [s.kind === "site" && s.detail !== s.name ? s.detail : "", usage].filter(Boolean).join(" · ");
+    if (s.detail) row.title = s.detail;
+    row.append(
+      box,
+      el("span", "src-name", s.name),
+      el("span", `src-tag${s.messaging ? " src-tag-msg" : ""}`, s.messaging ? "mesajlaşma" : KIND_TAGS[s.kind] || ""),
+      el("span", "src-meta", meta)
+    );
+    return row;
+  }
+
+  const selectedSources = () => [...src.list.querySelectorAll("input:checked")].map((b) => b.value);
+
+  function updateSourcesNote() {
+    const n = aiConfig ? aiConfig.message_sources.length : 0;
+    let host = "";
+    try {
+      host = new URL(aiConfig.base_url).hostname;
+    } catch (e) {
+      host = "";
+    }
+    src.privacy.classList.toggle("ai-privacy-online", n > 0 && !(aiConfig && aiConfig.is_local));
+    if (!n) {
+      src.privacy.textContent = "Hiçbir yer seçili değil: günlük yazısı yalnızca günün kaydından (pencere başlıkları, süreler) yazılır.";
+    } else if (aiConfig.is_local) {
+      src.privacy.textContent = `Seçtiğin ${n} yerdeki yazdıkların günlük yazısı için yerel modele verilir; bilgisayardan çıkmaz.`;
+    } else {
+      src.privacy.textContent =
+        `Seçtiğin ${n} yerdeki yazdıkların (sansürden geçmiş hâliyle) yalnızca günlük yazısı için ${host || "sağlayıcıya"} gönderilir. ` +
+        "Mesajlarında geçen kişilerin adları ve onlarla ilgili yazdıkların da bu metnin içindedir.";
+    }
+  }
+
+  async function saveOptions(options) {
+    try {
+      aiConfig = await PiyonApi.saveAiOptions(options);
+    } catch (e) {
+      feedback(src.feedback, e.message, false);
+      return;
+    }
+    updateSourcesNote();
+    feedback(src.feedback, "Kaydedildi.", true);
+  }
+
+  async function loadSources() {
+    src.autoDiary.checked = !!(aiConfig && aiConfig.auto_diary);
+    updateSourcesNote();
+    let data;
+    try {
+      data = await PiyonApi.messageSources();
+    } catch (e) {
+      feedback(src.feedback, e.message, false);
+      return;
+    }
+    lookbackDays = data.lookback_days || lookbackDays;
+    src.list.innerHTML = "";
+    for (const s of data.sources) src.list.appendChild(sourceRow(s));
+    if (data.sources.length <= 1) {
+      src.list.appendChild(el("div", "src-empty", `Son ${lookbackDays} günde hiçbir uygulamada yazı kaydı yok.`));
+    }
+  }
+
+  src.autoDiary.addEventListener("change", () => saveOptions({ auto_diary: src.autoDiary.checked }));
+
   // --- Piyon Planner ---
+  // "Planner'a bağlan" tarayıcıda Planner'ı açar; kullanıcı orada "İzin
+  // ver"e basınca tarayıcı bu bilgisayardaki panele döner ve bağlantı kurulur
+  // (bkz. planner.py). Bu arada kart, bağlantının kurulmasını bekler.
 
   const pl = {
-    url: $("pl-url"),
-    apiKey: $("pl-api-key"),
-    clearKey: $("pl-clear-key"),
-    userId: $("pl-user-id"),
-    boardId: $("pl-board-id"),
-    save: $("pl-save"),
-    test: $("pl-test"),
-    feedback: $("pl-feedback"),
     status: $("pl-status"),
+    off: $("pl-off"),
+    on: $("pl-on"),
+    connect: $("pl-connect"),
+    wait: $("pl-wait"),
+    account: $("pl-account"),
+    board: $("pl-board"),
+    test: $("pl-test"),
+    disconnect: $("pl-disconnect"),
+    feedback: $("pl-feedback"),
+    webUrl: $("pl-web-url"),
+    apiUrl: $("pl-url"),
+    saveUrls: $("pl-save-urls"),
   };
+  const CONNECT_WAIT_MS = 10 * 60 * 1000;
+  const CONNECT_POLL_MS = 2000;
+  let waitTimer = null;
 
-  function fillPlanner(cfg) {
-    pl.url.value = cfg.api_url || "";
-    pl.userId.value = cfg.user_id || "";
-    pl.boardId.value = cfg.board_id || "";
-    pl.boardId.placeholder = cfg.effective_board_id ? `boş bırakılırsa: ${cfg.effective_board_id}` : "boş bırakılırsa kişisel pano";
-    pl.apiKey.value = "";
-    pl.apiKey.placeholder = cfg.has_key ? "kayıtlı — değiştirmek için yeni anahtar yaz" : "Planner API anahtarı";
-    pl.clearKey.hidden = !cfg.has_key;
+  function stopWaiting(text = "", ok = true) {
+    clearInterval(waitTimer);
+    waitTimer = null;
+    pl.connect.disabled = false;
+    feedback(pl.wait, text, ok);
+  }
+
+  async function fillPlanner(cfg) {
     pl.status.textContent = cfg.configured ? "bağlı" : "bağlı değil";
     pl.status.classList.toggle("pl-on", cfg.configured);
+    pl.off.hidden = cfg.configured;
+    pl.on.hidden = !cfg.configured;
+    pl.webUrl.value = cfg.web_url || "";
+    pl.apiUrl.value = cfg.api_url || "";
+    if (!cfg.configured) return;
+    stopWaiting();
+    pl.account.textContent = cfg.email || "bağlı";
+    await fillBoards(cfg.board_id);
   }
 
-  async function savePlanner(extra = {}) {
+  async function fillBoards(selected) {
+    let boards = [];
     try {
-      fillPlanner(
-        await PiyonApi.savePlannerConfig({
-          api_url: pl.url.value,
-          api_key: pl.apiKey.value,
-          user_id: pl.userId.value,
-          board_id: pl.boardId.value,
-          ...extra,
-        })
-      );
+      boards = await PiyonApi.plannerBoards();
     } catch (e) {
       feedback(pl.feedback, e.message, false);
-      return false;
     }
-    feedback(pl.feedback, "Kaydedildi.", true);
-    return true;
+    if (!boards.some((b) => b.id === selected)) boards.unshift({ id: selected, name: selected });
+    pl.board.innerHTML = "";
+    for (const b of boards) {
+      const option = el("option", "", b.role === "viewer" ? `${b.name} (yalnızca görüntüleme)` : b.name);
+      option.value = b.id;
+      pl.board.appendChild(option);
+    }
+    pl.board.value = selected;
   }
 
-  pl.save.addEventListener("click", () => savePlanner());
-  pl.clearKey.addEventListener("click", () => savePlanner({ clear_key: true }));
+  async function waitForConnection() {
+    const startedAt = Date.now();
+    clearInterval(waitTimer);
+    waitTimer = setInterval(async () => {
+      if (Date.now() - startedAt > CONNECT_WAIT_MS) {
+        stopWaiting("Süre doldu. Yeniden \"Planner'a bağlan\"a basabilirsin.", false);
+        return;
+      }
+      let cfg;
+      try {
+        cfg = await PiyonApi.plannerConfig();
+      } catch (e) {
+        return; // bir sonraki denemede
+      }
+      if (cfg.connect_error) {
+        stopWaiting(cfg.connect_error, false);
+      } else if (cfg.configured) {
+        await fillPlanner(cfg);
+        feedback(pl.feedback, "Bağlandı ✓", true);
+      }
+    }, CONNECT_POLL_MS);
+  }
+
+  pl.connect.addEventListener("click", async () => {
+    feedback(pl.feedback, "", true);
+    pl.connect.disabled = true;
+    try {
+      await PiyonApi.connectPlanner();
+    } catch (e) {
+      stopWaiting(e.message, false);
+      return;
+    }
+    feedback(pl.wait, "Tarayıcında Piyon Planner açıldı. Orada \"İzin ver\"e bas; bağlantı kurulunca burası kendiliğinden güncellenir…", true);
+    waitForConnection();
+  });
+
+  pl.board.addEventListener("change", async () => {
+    try {
+      await PiyonApi.savePlannerConfig({ board_id: pl.board.value });
+      feedback(pl.feedback, "Pano kaydedildi.", true);
+    } catch (e) {
+      feedback(pl.feedback, e.message, false);
+    }
+  });
+
   pl.test.addEventListener("click", async () => {
-    if (!(await savePlanner())) return;
     feedback(pl.feedback, "Deneniyor…", true);
     try {
       feedback(pl.feedback, (await PiyonApi.testPlanner()).message, true);
+    } catch (e) {
+      feedback(pl.feedback, e.message, false);
+    }
+  });
+
+  pl.disconnect.addEventListener("click", async () => {
+    if (!confirm("Planner bağlantısı kesilsin mi? Piyon Log görevlerini artık göremez; istediğinde yeniden bağlanırsın.")) return;
+    try {
+      await fillPlanner(await PiyonApi.disconnectPlanner());
+      feedback(pl.feedback, "Bağlantı kesildi.", true);
+    } catch (e) {
+      feedback(pl.feedback, e.message, false);
+    }
+  });
+
+  pl.saveUrls.addEventListener("click", async () => {
+    try {
+      await fillPlanner(await PiyonApi.savePlannerConfig({ web_url: pl.webUrl.value, api_url: pl.apiUrl.value }));
+      feedback(pl.feedback, "Adresler kaydedildi.", true);
     } catch (e) {
       feedback(pl.feedback, e.message, false);
     }
@@ -170,6 +340,7 @@ const PiyonSettings = (() => {
     /** Ayarlar sayfası her açıldığında çağrılır. */
     async load() {
       feedback(ai.feedback, "", true);
+      feedback(src.feedback, "", true);
       feedback(pl.feedback, "", true);
       try {
         aiConfig = await PiyonApi.aiConfig();
@@ -177,6 +348,7 @@ const PiyonSettings = (() => {
       } catch (e) {
         feedback(ai.feedback, e.message, false);
       }
+      await loadSources();
       try {
         fillPlanner(await PiyonApi.plannerConfig());
       } catch (e) {

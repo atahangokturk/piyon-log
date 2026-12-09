@@ -20,7 +20,7 @@ else:
 
 DB_PATH = APP_DIR / "data" / "log.db"
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 REPORTS_DIR = APP_DIR / "reports"
 
 # --- Metin toplanmayacak uygulamalar (birincil koruma) ---

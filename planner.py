@@ -6,32 +6,42 @@ Piyon Planner'ın REST API'si (piyon-api) üzerinden:
   zekânın "plan neydi, ne oldu" karşılaştırmasında kullanılır;
 - görev yazar: sohbetten ve yapay zekâ plan önerilerinden "Planner'a ekle".
 
-API tek bir paylaşılan anahtarla (`x-api-key`) korunur; veri pano kimliği
-(`boardId`) ile ayrılır. Kişisel pano kimliği Planner'da `main_<uid>`
-biçimindedir. Ayarlar (adres, anahtar, kullanıcı kimliği) şifreli
-veritabanında saklanır.
-
-Görev durumu (status) Planner'da pano sütununun ADIDIR; sütunlarla
-eşleşmeyen bir durum yazılırsa görev panoda görünmez. Bu yüzden yeni
-görevler her zaman panonun ilk sütununa yazılır (bkz. _first_column).
+Bağlantı kullanıcıya özeldir ve tek tıkla kurulur (OAuth'un yerel uygulama
+deseni, PKCE ile):
+  1. Ayarlar'da "Planner'a bağlan" -> start_connect(): tarayıcıda Planner'ın
+     /connect sayfası açılır (doğrulayıcının yalnızca özeti gider).
+  2. Kullanıcı Planner'da "İzin ver"e basar; tarayıcı tek kullanımlık kodu
+     bu bilgisayardaki panele getirir (/api/planner/callback).
+  3. finish_connect(): kod, burada saklanan doğrulayıcıyla kalıcı anahtara
+     çevrilir (bkz. piyon-api src/app-tokens.js).
+Anahtar yalnızca bu kullanıcının panolarına erişir; şifreli veritabanında
+saklanır, panele geri gönderilmez. Planner adresi değişirse anahtar silinir
+(anahtar yalnızca onu veren sunucuya gönderilir).
 """
 
+import base64
+import hashlib
+import secrets
+import socket
 import threading
 import time
 import unicodedata
-import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
+from urllib.parse import urlencode
 
 import requests
 
 import db
 
 DEFAULT_API_URL = "https://api.planner.piyon.co"
+DEFAULT_WEB_URL = "https://planner.piyon.co"
+APP_ID = "piyon-log"  # Planner'daki bağlı uygulama adı
 DEFAULT_COLUMNS = ["ToDo", "In Progress", "Completed"]
 DONE_NAMES = {"completed", "done", "tamamlandi", "tamamlanan", "bitti", "bitenler", "biten"}
 CACHE_TTL_S = 60
 TIMEOUT_S = 15
+CONNECT_TTL_S = 10 * 60  # "İzin ver"in beklendiği süre
 SOURCE_TAG = "piyon-log"
 
 _SETTING_PREFIX = "planner."
@@ -47,13 +57,15 @@ class PlannerError(Exception):
 @dataclass
 class PlannerConfig:
     api_url: str = DEFAULT_API_URL
-    api_key: str = ""
+    web_url: str = DEFAULT_WEB_URL
+    token: str = ""
     user_id: str = ""
+    email: str = ""
     board_id: str = ""  # boşsa kişisel pano: main_<user_id>
 
     @property
     def configured(self) -> bool:
-        return bool(self.api_url and self.api_key and self.user_id)
+        return bool(self.api_url and self.token and self.user_id)
 
     @property
     def effective_board_id(self) -> str:
@@ -64,8 +76,10 @@ def load_config() -> PlannerConfig:
     raw = db.get_settings(_SETTING_PREFIX)
     return PlannerConfig(
         api_url=raw.get("planner.api_url") or DEFAULT_API_URL,
-        api_key=raw.get("planner.api_key", ""),
+        web_url=raw.get("planner.web_url") or DEFAULT_WEB_URL,
+        token=raw.get("planner.token", ""),
         user_id=raw.get("planner.user_id", ""),
+        email=raw.get("planner.email", ""),
         board_id=raw.get("planner.board_id", ""),
     )
 
@@ -75,55 +89,72 @@ def is_configured() -> bool:
 
 
 def public_config() -> dict:
+    """Panele giden ayarlar: anahtarın kendisi hiçbir zaman gönderilmez."""
     cfg = load_config()
     return {
         "api_url": cfg.api_url,
-        "user_id": cfg.user_id,
-        "board_id": cfg.board_id,
-        "effective_board_id": cfg.effective_board_id if cfg.user_id else "",
-        "has_key": bool(cfg.api_key),
+        "web_url": cfg.web_url,
         "configured": cfg.configured,
+        "email": cfg.email if cfg.configured else "",
+        "board_id": cfg.effective_board_id if cfg.configured else "",
+        "connect_error": _connect_error["text"],  # son "Planner'a bağlan" denemesi neden olmadı
     }
+
+
+_NOT_CONNECTED = {"planner.token": "", "planner.user_id": "", "planner.email": "", "planner.board_id": ""}
+
+
+def _clean_url(value, default: str) -> str:
+    url = str(value or default).strip().rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        raise PlannerError("Adres http:// veya https:// ile başlamalı.")
+    return url
 
 
 def save_config(data: dict):
-    api_url = str(data.get("api_url") or DEFAULT_API_URL).strip().rstrip("/")
-    if not api_url.startswith(("http://", "https://")):
-        raise PlannerError("Adres http:// veya https:// ile başlamalı.")
-    values = {
-        "planner.api_url": api_url,
-        "planner.user_id": str(data.get("user_id", "")).strip(),
-        "planner.board_id": str(data.get("board_id", "")).strip(),
-    }
-    api_key = str(data.get("api_key") or "").strip()
-    if data.get("clear_key"):
-        values["planner.api_key"] = ""
-    elif api_key:
-        values["planner.api_key"] = api_key
-    db.set_settings(values)
+    """Pano seçimi ya da (Gelişmiş) Planner adresleri. Adres değişirse bağlantı kesilir."""
+    cfg = load_config()
+    values = {}
+    if "board_id" in data:
+        if not cfg.configured:
+            raise PlannerError("Önce Planner'a bağlan.")
+        values["planner.board_id"] = str(data.get("board_id") or "").strip()
+    if "api_url" in data or "web_url" in data:
+        api_url = _clean_url(data.get("api_url", cfg.api_url), DEFAULT_API_URL)
+        web_url = _clean_url(data.get("web_url", cfg.web_url), DEFAULT_WEB_URL)
+        values.update({"planner.api_url": api_url, "planner.web_url": web_url})
+        if api_url != cfg.api_url:
+            values.update(_NOT_CONNECTED)  # anahtar başka bir sunucuya gitmesin
+    if values:
+        db.set_settings(values)
     _cache.clear()
 
 
 # --- HTTP ---
 
 
-def _request(cfg: PlannerConfig, method: str, path: str, **kwargs):
-    if not cfg.configured:
-        raise PlannerError("Piyon Planner bağlantısı ayarlanmadı (Ayarlar sayfası).")
+def _error_text(response) -> str:
     try:
-        response = requests.request(
-            method,
-            cfg.api_url + path,
-            headers={"x-api-key": cfg.api_key, "Content-Type": "application/json"},
-            timeout=TIMEOUT_S,
-            **kwargs,
-        )
+        message = (response.json() or {}).get("error")
+    except ValueError:
+        message = None
+    return f"Piyon Planner: {message}" if message else f"Piyon Planner hata döndürdü ({response.status_code})."
+
+
+def _request(cfg: PlannerConfig, method: str, path: str, *, auth: bool = True, **kwargs):
+    if auth and not cfg.configured:
+        raise PlannerError("Piyon Planner bağlı değil (Ayarlar → Piyon Planner → Planner'a bağlan).")
+    headers = {"Content-Type": "application/json"}
+    if auth:
+        headers["Authorization"] = f"Bearer {cfg.token}"
+    try:
+        response = requests.request(method, cfg.api_url + path, headers=headers, timeout=TIMEOUT_S, **kwargs)
     except requests.RequestException:
         raise PlannerError(f"Piyon Planner'a ulaşılamadı ({cfg.api_url}).") from None
-    if response.status_code == 401:
-        raise PlannerError("Piyon Planner API anahtarı geçersiz.")
+    if response.status_code == 401 and auth:
+        raise PlannerError("Piyon Planner bağlantısı geçersiz ya da Planner'dan kesilmiş. Ayarlar'dan yeniden bağlan.")
     if not response.ok:
-        raise PlannerError(f"Piyon Planner hata döndürdü ({response.status_code}).")
+        raise PlannerError(_error_text(response))
     try:
         return response.json()
     except ValueError:
@@ -155,6 +186,95 @@ class _Cache:
 _cache = _Cache()
 
 
+# --- bağlanma ---
+
+_pending: dict[str, tuple[str, float]] = {}  # state -> (doğrulayıcı, son geçerlilik)
+_pending_lock = threading.Lock()
+_connect_error = {"text": ""}  # Ayarlar bekliyorken neden bağlanılamadığını görsün
+
+
+def _challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def start_connect(callback_url: str) -> str:
+    """Tarayıcıda açılacak Planner onay adresi. Doğrulayıcı burada kalır."""
+    cfg = load_config()
+    state = secrets.token_urlsafe(24)
+    verifier = secrets.token_urlsafe(48)
+    now = time.time()
+    with _pending_lock:
+        for key in [k for k, (_, until) in _pending.items() if until < now]:
+            del _pending[key]
+        _pending[state] = (verifier, now + CONNECT_TTL_S)
+    _connect_error["text"] = ""
+    query = urlencode(
+        {
+            "app": APP_ID,
+            "name": f"Piyon Log · {socket.gethostname()}",  # Planner'daki listede hangi bilgisayar olduğu görünsün
+            "callback": callback_url,
+            "challenge": _challenge(verifier),
+            "state": state,
+        }
+    )
+    return f"{cfg.web_url}/connect?{query}"
+
+
+def finish_connect(state: str, code: str, error: str = "") -> str:
+    """Planner'dan dönen kodu anahtara çevirip kaydeder; bağlanan hesabı döner."""
+    with _pending_lock:
+        entry = _pending.pop(state or "", None)
+    if entry is None or entry[1] < time.time():
+        raise PlannerError("Bu bağlantı isteği geçersiz ya da süresi dolmuş. Piyon Log'da yeniden \"Planner'a bağlan\"a bas.")
+    try:
+        token, user_id, email = _exchange(entry[0], code, error)
+    except PlannerError as e:
+        _connect_error["text"] = str(e)
+        raise
+    cfg = load_config()
+    # planner.api_key: 1.4 öncesinin paylaşılan anahtarı; artık kullanılmıyor, saklanmasın
+    values = {"planner.token": token, "planner.user_id": user_id, "planner.email": email, "planner.api_key": ""}
+    if user_id != cfg.user_id:
+        values["planner.board_id"] = ""  # başka hesap: kişisel panodan başla
+    db.set_settings(values)
+    _cache.clear()
+    return email or user_id
+
+
+def _exchange(verifier: str, code: str, error: str) -> tuple[str, str, str]:
+    if error:
+        raise PlannerError("Bağlantı Planner'da onaylanmadı.")
+    if not code:
+        raise PlannerError("Planner'dan bağlantı kodu gelmedi.")
+    data = _request(load_config(), "POST", "/connect/exchange", auth=False, json={"code": code, "verifier": verifier})
+    token, user_id = (data or {}).get("token"), (data or {}).get("userId")
+    if not token or not user_id:
+        raise PlannerError("Piyon Planner'dan beklenmeyen yanıt geldi.")
+    return token, user_id, (data or {}).get("email") or ""
+
+
+def disconnect():
+    """Bağlantıyı keser: anahtar Planner'da iptal edilir ve buradan silinir."""
+    cfg = load_config()
+    if cfg.configured:
+        try:
+            _request(cfg, "POST", "/app/disconnect")
+        except PlannerError:
+            pass  # Planner'a ulaşılamasa da buradaki anahtar silinir
+    db.set_settings(_NOT_CONNECTED)
+    _cache.clear()
+
+
+def boards() -> list[dict]:
+    """Kullanıcının erişebildiği panolar (Ayarlar'daki pano seçimi için)."""
+    data = _request(load_config(), "GET", "/app/me")
+    return [
+        {"id": b.get("id"), "name": b.get("name") or b.get("id"), "type": b.get("type"), "role": b.get("role")}
+        for b in (data or {}).get("boards", [])
+    ]
+
+
 # --- görevler ---
 
 
@@ -176,16 +296,6 @@ def _local_date(value) -> str | None:
         return text[:10]
 
 
-def _columns(cfg: PlannerConfig) -> list[str]:
-    data = _request(cfg, "GET", f"/columns/{cfg.user_id}/{cfg.effective_board_id}")
-    columns = (data or {}).get("columns")
-    if not columns:
-        return DEFAULT_COLUMNS
-    if isinstance(columns, dict):
-        return [name for name, _meta in sorted(columns.items(), key=lambda kv: (kv[1] or {}).get("order", 0))]
-    return [c.get("name") if isinstance(c, dict) else str(c) for c in columns]
-
-
 def _is_done(status: str, columns: list[str]) -> bool:
     norm = _normalize(status)
     if norm in DONE_NAMES:
@@ -196,6 +306,7 @@ def _is_done(status: str, columns: list[str]) -> bool:
 def _to_task(raw: dict, columns: list[str]) -> dict:
     status = raw.get("status") or ""
     return {
+        "archived": bool(raw.get("archived")),
         "id": raw.get("id"),
         "title": raw.get("title") or "",
         "description": raw.get("description") or "",
@@ -208,11 +319,13 @@ def _to_task(raw: dict, columns: list[str]) -> dict:
 
 
 def _load_tasks() -> dict:
+    """Panonun sıralı sütunları ve görevleri. Arşivdekilerden yalnızca bitenler
+    alınır: geçmiş günlerde ne bittiği görünsün, vazgeçilenler "gecikmiş" sayılmasın."""
     cfg = load_config()
-    columns = _columns(cfg)
-    rows = _request(cfg, "GET", "/tasks", params={"boardId": cfg.effective_board_id})
-    tasks = [_to_task(r, columns) for r in rows if not r.get("parentTaskId")]
-    return {"columns": columns, "tasks": tasks}
+    data = _request(cfg, "GET", "/app/tasks", params={"boardId": cfg.effective_board_id, "includeArchived": "true"}) or {}
+    columns = data.get("columns") or DEFAULT_COLUMNS
+    tasks = [_to_task(r, columns) for r in data.get("tasks", []) if not r.get("parentTaskId")]
+    return {"columns": columns, "tasks": [t for t in tasks if t["done"] or not t["archived"]]}
 
 
 def all_tasks() -> list[dict]:
@@ -257,35 +370,31 @@ def safe_overview() -> dict:
 
 
 def create_task(title: str, due_date: str | None = None, description: str = "", priority: int = 5) -> dict:
-    """Planner'da panonun ilk sütununa yeni bir görev açar."""
+    """Planner'da yeni görev açar. Sütunu (panonun ilk sütunu) ve sırayı Planner seçer."""
     title = (title or "").strip()
     if not title:
         raise PlannerError("Görev başlığı boş olamaz.")
     if due_date:
         date.fromisoformat(due_date)  # geçersizse ValueError
     cfg = load_config()
-    columns = _cache.get(_load_tasks)["columns"]
     payload = {
-        "id": str(uuid.uuid4()),
         "boardId": cfg.effective_board_id,
         "title": title[:300],
         "description": description[:4000],
-        "status": columns[0] if columns else DEFAULT_COLUMNS[0],
         "priority": int(priority or 5),
         "dueDate": due_date,
         "tags": [SOURCE_TAG],
-        "order": time.time(),  # sütunun sonuna
     }
-    created = _request(cfg, "POST", "/tasks", json=payload)
+    created = _request(cfg, "POST", "/app/tasks", json=payload)
     _cache.clear()
-    return _to_task(created, columns)
+    return _to_task(created, DEFAULT_COLUMNS)
 
 
 def test_connection() -> str:
     _cache.clear()
     tasks = all_tasks()
     open_count = sum(1 for t in tasks if not t["done"])
-    return f"Bağlandı: {len(tasks)} görev ({open_count} açık), pano {load_config().effective_board_id}"
+    return f"Bağlantı çalışıyor: panoda {len(tasks)} görev, {open_count} açık."
 
 
 def task_line(task: dict) -> str:

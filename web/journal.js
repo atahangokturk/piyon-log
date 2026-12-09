@@ -1,5 +1,5 @@
 // Piyon Log - "Günlük" sayfası: geçmiş, bugün ve gelecek tek yerde.
-// Bu dosya sadece yönetir: hangi görünüm (Sütunlar / Hafta / Ay), hangi
+// Bu dosya sadece yönetir: hangi görünüm (Akış / Hafta / Ay), hangi
 // tarih aralığı, veriyi çekmek, toplu özet. Çizim journal-views.js'te,
 // ortak kartlar journal-parts.js ve cards.js'te, gün ayrıntısı
 // journal-day.js'tedir. app.js'ten sonra yüklenir.
@@ -7,7 +7,8 @@
 const PiyonJournal = (() => {
   const D = PiyonDates;
   const VIEW_KEY = "piyon-log-journal-view";
-  const VIEWS = ["columns", "week", "month"];
+  const VIEWS = ["flow", "week", "month"];
+  const OLD_VIEWS = { columns: "flow" }; // eski sürümlerde kaydedilmiş görünüm adları
   const $ = (id) => document.getElementById(id);
   const ui = {
     page: $("page-journal"),
@@ -29,7 +30,9 @@ const PiyonJournal = (() => {
     planStart: null,
     overview: null,
     aiConfigured: true,
+    diarySources: 0, // günlük yazısı için seçili yazı kaynağı sayısı
     editors: [],
+    rendered: null, // son çizilen görünüm + tarih (kaydırma konumu için)
     batchRunning: false,
     pendingOpen: null,
     token: 0,
@@ -38,9 +41,10 @@ const PiyonJournal = (() => {
   function savedView() {
     try {
       const v = localStorage.getItem(VIEW_KEY);
-      return VIEWS.includes(v) ? v : "columns";
+      const view = OLD_VIEWS[v] || v;
+      return VIEWS.includes(view) ? view : "flow";
     } catch (e) {
-      return "columns";
+      return "flow";
     }
   }
 
@@ -54,7 +58,7 @@ const PiyonJournal = (() => {
 
   /** Gelecek planı hangi günden başlasın? (Bitmiş aralıklarda plan yok.) */
   function planStartFor(view, anchor, today) {
-    if (view === "columns") return D.add(anchor, 7) >= today ? D.max(anchor, today) : null;
+    if (view === "flow") return D.add(anchor, 7) >= today ? D.max(anchor, today) : null;
     if (view === "week") return D.sundayOf(anchor) >= today ? D.max(D.mondayOf(anchor), today) : null;
     return null;
   }
@@ -94,7 +98,7 @@ const PiyonJournal = (() => {
     ui.label.textContent = labelFor(st.view, st.anchor, today);
     ui.viewButtons.forEach((b) => b.classList.toggle("active", b.dataset.view === st.view));
 
-    const wantOverview = st.view === "columns" && st.anchor === today;
+    const wantOverview = st.view === "flow" && st.anchor === today;
     let results;
     try {
       results = await Promise.all([
@@ -111,7 +115,10 @@ const PiyonJournal = (() => {
     }
     if (token !== st.token) return; // bu arada başka bir aralık istendi
     const [data, cfg, plan, overview] = results;
-    if (cfg) st.aiConfigured = cfg.configured;
+    if (cfg) {
+      st.aiConfigured = cfg.configured;
+      st.diarySources = (cfg.message_sources || []).length;
+    }
     st.data = data;
     st.plan = plan;
     st.overview = overview;
@@ -124,7 +131,7 @@ const PiyonJournal = (() => {
   }
 
   function openDay(date) {
-    PiyonDay.open(date, { onClose: load, aiConfigured: st.aiConfigured });
+    PiyonDay.open(date, { onClose: load, aiConfigured: st.aiConfigured, diarySources: st.diarySources });
   }
 
   function context() {
@@ -139,6 +146,7 @@ const PiyonJournal = (() => {
       planStart: st.planStart,
       overview: st.overview && !st.overview.error ? st.overview : null,
       aiConfigured: st.aiConfigured,
+      diarySources: st.diarySources,
       plannerConnected: planner.connected && !planner.error,
       plannerError: planner.error,
       reload: load,
@@ -156,9 +164,11 @@ const PiyonJournal = (() => {
   // --- çizim ---
 
   function render() {
-    // Yeniden çizimde kaydırma konumları korunsun.
-    const scrolls = { page: ui.page.scrollTop };
-    ui.view.querySelectorAll("[data-scroll]").forEach((n) => (scrolls[n.dataset.scroll] = n.scrollTop));
+    // Aynı görünüm yeniden çizilirken (ör. bir özet yazıldı) kaydırma yeri
+    // korunur; görünüm ya da tarih değiştiyse görünümün işaretlediği yere
+    // (data-focus: Akış'ta seçili gün) gidilir.
+    const key = `${st.view}|${st.anchor}`;
+    const keep = key === st.rendered ? ui.view.scrollTop : null;
     for (const e of st.editors) e.destroy();
     st.editors = [];
 
@@ -166,10 +176,13 @@ const PiyonJournal = (() => {
     ui.view.className = `jr-view jr-view-${st.view}`;
     PiyonJournalViews[st.view](ui.view, context());
 
-    ui.page.scrollTop = scrolls.page;
-    ui.view.querySelectorAll("[data-scroll]").forEach((n) => {
-      if (scrolls[n.dataset.scroll]) n.scrollTop = scrolls[n.dataset.scroll];
-    });
+    if (keep !== null) {
+      ui.view.scrollTop = keep;
+    } else {
+      const focus = ui.view.querySelector("[data-focus]");
+      ui.view.scrollTop = focus ? focus.getBoundingClientRect().top - ui.view.getBoundingClientRect().top + ui.view.scrollTop - 4 : 0;
+    }
+    st.rendered = key;
     renderBatchButton();
   }
 
@@ -196,7 +209,7 @@ const PiyonJournal = (() => {
       ui.batch.textContent = `özetleniyor… ${done + 1}/${queue.length}`;
       ui.batchStatus.textContent = D.dayTitle(date);
       try {
-        await PiyonApi.summarize("day", date);
+        await PiyonApi.generateReport("day", date);
         done++;
       } catch (e) {
         failed = `${D.dayTitle(date)} özetlenemedi: ${e.message}`;

@@ -176,11 +176,11 @@
       </div>
     </section>
 
-    <!-- ---- Günlük: Sütunlar (Geçmiş | Bugün | Gelecek) / Hafta / Ay ---- -->
+    <!-- ---- Günlük: Akış (geçmiş · bugün · gelecek) / Hafta / Ay ---- -->
     <section class="page" id="page-journal" hidden>
       <div class="jr-toolbar">
         <div class="segmented" id="jr-views">
-          <button type="button" data-view="columns" title="Geçmiş | Bugün | Gelecek">Sütunlar</button>
+          <button type="button" data-view="flow" title="Geçmiş, bugün ve gelecek tek akışta">Akış</button>
           <button type="button" data-view="week">Hafta</button>
           <button type="button" data-view="month">Ay</button>
         </div>
@@ -309,7 +309,7 @@
               <button id="ai-clear-key" class="pill-btn" type="button" hidden>Sil</button>
             </span>
           </label>
-          <label class="ai-check"><input id="ai-include-text" type="checkbox" /> Yazdığım metinleri ve günlük notlarımı da modele gönder (daha isabetli özet)</label>
+          <label class="ai-check"><input id="ai-include-text" type="checkbox" /> Özetlerde ve sohbette yazdığım bütün metinleri ve günlük notlarımı da modele gönder (daha isabetli özet)</label>
           <label class="ai-check"><input id="ai-auto-daily" type="checkbox" /> Biten günleri, haftaları ve ayları arka planda kendiliğinden özetle</label>
           <label class="ai-check"><input id="ai-auto-memory" type="checkbox" /> Hafıza: özetlerden ve sohbetlerden beni tanımayı kendisi öğrensin</label>
           <p class="settings-text ai-privacy" id="ai-privacy"></p>
@@ -321,28 +321,58 @@
         </div>
       </div>
       <div class="panel-card">
+        <div class="panel-card-header">Günlük yazısı ve mesajlar</div>
+        <p class="settings-text">
+          Yapay zekâ her gün için senin ağzından kısa bir günlük yazısı çıkarır: gün nasıl geçti, ne
+          düşündün, ne hissettin. Düşüncelerini ve duygularını senin yazdıklarından bulur. Hangi yerlerde
+          yazdıklarının buna katılacağını aşağıdan seç; seçim hemen kaydedilir. Kayıtta yalnızca senin
+          yazdıkların var, sana gelen mesajlar hiç kaydedilmez.
+        </p>
+        <div class="ai-form">
+          <div class="src-list" id="src-list"></div>
+          <label class="ai-check"><input id="ai-auto-diary" type="checkbox" /> Biten günlerin günlük yazısını kendiliğinden yaz (ertesi gün hazır olur)</label>
+          <p class="settings-text ai-privacy" id="src-privacy"></p>
+          <span class="ai-feedback" id="src-feedback" hidden></span>
+        </div>
+      </div>
+      <div class="panel-card">
         <div class="panel-card-header">Piyon Planner <span class="pl-status" id="pl-status"></span></div>
         <p class="settings-text">
           İki yönlü bağlantı: Planner görevlerin Günlük'te günlerine yerleşir (plan ile gerçekleşen
           yan yana), yapay zekâ özetlerde planla yapılanı karşılaştırır; sohbetteki ve plandaki
-          önerileri tek tıkla Planner'a eklersin. Eklenen görevler ilk sütuna "piyon-log" etiketiyle düşer.
+          önerileri tek tıkla Planner'a eklersin. Eklenen görevler panonun ilk sütununa "piyon-log" etiketiyle düşer.
         </p>
-        <div class="ai-form">
-          <label class="ai-field"><span>API adresi</span><input id="pl-url" class="ai-input" type="text" autocomplete="off" /></label>
-          <label class="ai-field"><span>API anahtarı</span>
-            <span class="ai-key-row">
-              <input id="pl-api-key" class="ai-input" type="password" autocomplete="off" />
-              <button id="pl-clear-key" class="pill-btn" type="button" hidden>Sil</button>
-            </span>
-          </label>
-          <label class="ai-field"><span>Kullanıcı ID</span><input id="pl-user-id" class="ai-input" type="text" autocomplete="off" placeholder="Planner'daki kullanıcı kimliğin (Firebase UID)" /></label>
-          <label class="ai-field"><span>Pano ID</span><input id="pl-board-id" class="ai-input" type="text" autocomplete="off" /></label>
+        <div id="pl-off" class="pl-box">
+          <ol class="pl-steps">
+            <li><b>Planner'a bağlan</b>'a bas; tarayıcında Piyon Planner açılır.</li>
+            <li>Giriş yapmadıysan Google ile giriş yap, sonra <b>İzin ver</b>'e bas.</li>
+            <li>Tarayıcı bu bilgisayara geri döner; bağlantı kendiliğinden kurulur. Şifre ya da anahtar yazman gerekmez.</li>
+          </ol>
           <div class="ai-actions">
-            <button id="pl-save" class="pill-btn" type="button">Kaydet</button>
-            <button id="pl-test" class="pill-btn" type="button">Bağlantıyı test et</button>
-            <span class="ai-feedback" id="pl-feedback" hidden></span>
+            <button id="pl-connect" class="pill-btn pill-btn-accent" type="button">Planner'a bağlan</button>
+            <span class="ai-feedback" id="pl-wait" hidden></span>
           </div>
         </div>
+        <div id="pl-on" class="ai-form" hidden>
+          <label class="ai-field"><span>Hesap</span><span id="pl-account" class="pl-account">—</span></label>
+          <label class="ai-field"><span>Pano</span><select id="pl-board" class="ai-input"></select></label>
+          <div class="ai-actions">
+            <button id="pl-test" class="pill-btn" type="button">Bağlantıyı test et</button>
+            <button id="pl-disconnect" class="pill-btn" type="button">Bağlantıyı kes</button>
+          </div>
+        </div>
+        <span class="ai-feedback" id="pl-feedback" hidden></span>
+        <details class="pl-advanced">
+          <summary>Gelişmiş: Planner adresleri</summary>
+          <div class="ai-form">
+            <label class="ai-field"><span>Planner</span><input id="pl-web-url" class="ai-input" type="text" autocomplete="off" /></label>
+            <label class="ai-field"><span>Planner API</span><input id="pl-url" class="ai-input" type="text" autocomplete="off" /></label>
+            <div class="ai-actions">
+              <button id="pl-save-urls" class="pill-btn" type="button">Kaydet</button>
+              <span class="settings-text">API adresi değişirse bağlantı kesilir.</span>
+            </div>
+          </div>
+        </details>
       </div>
       <div class="panel-card">
         <div class="panel-card-header">Görünüm</div>

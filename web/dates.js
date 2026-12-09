@@ -3,8 +3,8 @@
 
 const PiyonDates = (() => {
   const GUNLER = ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"];
-  const KISA_GUNLER = ["Pz", "Pt", "Sa", "Ça", "Pe", "Cu", "Ct"];
-  const HAFTA_BASLIKLARI = ["Pt", "Sa", "Ça", "Pe", "Cu", "Ct", "Pz"];
+  const KISA_GUNLER = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
+  const HAFTA_BASLIKLARI = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
   const AYLAR = [
     "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
     "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
@@ -43,8 +43,8 @@ const PiyonDates = (() => {
     return `${prefix}${d.getDate()} ${AYLAR[d.getMonth()]}, ${GUNLER[d.getDay()]}`;
   }
 
-  /** "Ça 9" */
-  const shortDay = (s) => `${KISA_GUNLER[parse(s).getDay()]} ${parse(s).getDate()}`;
+  /** "Çar" */
+  const weekdayShort = (s) => KISA_GUNLER[parse(s).getDay()];
   /** "9 Ara" */
   const shortDate = (s) => `${parse(s).getDate()} ${AYLAR[parse(s).getMonth()].slice(0, 3)}`;
   const monthTitle = (s) => `${AYLAR[parse(s).getMonth()]} ${parse(s).getFullYear()}`;
@@ -60,6 +60,15 @@ const PiyonDates = (() => {
     return `${da.getDate()} ${AYLAR[da.getMonth()]} – ${db.getDate()} ${AYLAR[db.getMonth()]} ${db.getFullYear()}`;
   }
 
+  /** "bugün", "dün", "yarın", "3 gün önce", "5 gün sonra" */
+  function relativeDay(s, today) {
+    const n = Math.round((parse(s) - parse(today)) / 86400000);
+    if (n === 0) return "bugün";
+    if (n === -1) return "dün";
+    if (n === 1) return "yarın";
+    return n < 0 ? `${-n} gün önce` : `${n} gün sonra`;
+  }
+
   /** Takvim rengi için 0-4 yoğunluk seviyesi. */
   function level(seconds) {
     const h = seconds / 3600;
@@ -73,6 +82,6 @@ const PiyonDates = (() => {
   return {
     HAFTA_BASLIKLARI, AYLAR,
     parse, fmt, add, weekdayIndex, mondayOf, sundayOf, monthStart, monthEnd, addMonths, max,
-    dayTitle, shortDay, shortDate, monthTitle, weekdayName, rangeTitle, level,
+    dayTitle, weekdayShort, shortDate, monthTitle, weekdayName, rangeTitle, relativeDay, level,
   };
 })();

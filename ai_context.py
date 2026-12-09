@@ -6,14 +6,16 @@ görevlerini modelin okuyabileceği kısa, düz metne çevirir. Modele NE
 gittiği tek bu dosyada görülsün diye tüm "bağlam" kodu buradadır.
 
 Gizlilik: `include_text` False ise klavye metinleri ve kullanıcının notları
-bağlama girmez (bkz. ai_client.AiConfig.include_text).
+bağlama girmez (bkz. ai_client.AiConfig.include_text). Günlük yazısının
+bağlamı ise yalnızca kullanıcının seçtiği kaynaklardaki metni içerir
+(bkz. message_sources.py); include_text'e bakmaz.
 """
 
 import calendar
 from datetime import date, datetime, timedelta
-from urllib.parse import urlsplit
 
 import db
+import message_sources
 import planner
 from digest import compute_focus, format_saat, format_sure
 
@@ -26,6 +28,10 @@ MIN_BLOCK_S = 60
 MERGE_GAP_S = 120
 MAX_TEXT_CHARS = 300
 MAX_NOTE_CHARS = 2000
+# Günlük yazısı: kullanıcının o gün kendi yazdıkları (seçili kaynaklardan).
+MAX_WRITING_CHARS = 12000
+MAX_WRITING_BLOCK_CHARS = 2000
+MAX_DIARY_SUMMARY_CHARS = 2500
 
 
 def weekday_name(date_str: str) -> str:
@@ -33,13 +39,6 @@ def weekday_name(date_str: str) -> str:
 
 
 # --- oturumlar ---
-
-
-def _domain(url: str | None) -> str | None:
-    if not url:
-        return None
-    host = urlsplit(url).hostname or ""
-    return host[4:] if host.startswith("www.") else host or None
 
 
 def merge_blocks(sessions: list) -> list:
@@ -84,7 +83,7 @@ def _totals_line(totals: dict, limit: int = 8) -> str:
 def _domain_totals(sessions: list) -> dict:
     totals: dict[str, int] = {}
     for s in sessions:
-        d = _domain(s.get("url"))
+        d = message_sources.domain(s.get("url"))
         if d:
             totals[d] = totals.get(d, 0) + s["duration_s"]
     return totals
@@ -301,4 +300,66 @@ def build_plan_context(start_date: str, days: int, include_text: bool) -> str:
         if notes:
             lines += ["", "Kullanıcının son ve gelecek günlere yazdığı notlar:"]
             lines += [f"- {d}: {n['content'].strip()[:500]}" for d, n in sorted(notes.items()) if n["content"].strip()]
+    return "\n".join(lines)
+
+
+# --- günlük yazısı ---
+
+
+def own_writing_lines(sessions: list, sources: set) -> list[str]:
+    """Kullanıcının seçili kaynaklarda (uygulama / site) o gün yazdıkları,
+    saat sırasıyla. Her blok: "[14:03 · WhatsApp]" başlığı + metin."""
+    written = [s for s in sessions if (s.get("text") or "").strip() and message_sources.matches(s, sources)]
+    lines, used = [], 0
+    for b in merge_blocks(written):
+        text = "\n".join(t for t in b["texts"] if t).strip()[:MAX_WRITING_BLOCK_CHARS]
+        if not text:
+            continue
+        if used + len(text) > MAX_WRITING_CHARS:
+            lines.append("(günün geri kalanı kısaltıldı)")
+            break
+        used += len(text)
+        where = message_sources.label(message_sources.source_id(b["app"], b["url"]))
+        title = b["title"].strip()
+        if title and title.lower() not in where.lower():
+            where += f" · {title[:80]}"
+        lines += [f"[{format_saat(b['start_ts'])} · {where}]", text]
+    return lines
+
+
+def build_diary_context(date_str: str, sources: set) -> str:
+    """Günlük yazısı için: günün özeti (yoksa en uzun işleri), Planner
+    görevleri ve kullanıcının seçili kaynaklarda kendi yazdıkları."""
+    sessions = db.get_sessions_for_day(date_str)
+    note = db.get_note(date_str) if message_sources.JOURNAL_NOTE in sources else None
+    note_text = (note or {}).get("content", "").strip()
+    if not sessions and not note_text:
+        return ""
+
+    lines = [f"Gün: {date_str} ({weekday_name(date_str)})"]
+    summary = db.get_ai_report(date_str, "day")
+    if summary:
+        lines += ["", "Günün kayıtlı özeti (kullanıcının bilgisayar kaydından):", summary["content"].strip()[:MAX_DIARY_SUMMARY_CHARS]]
+    elif sessions:
+        top = sorted(merge_blocks(sessions), key=lambda b: b["duration_s"], reverse=True)[:15]
+        lines += [
+            "",
+            f"Kayıt: {_day_header(date_str, sessions)}",
+            f"Projeler: {_totals_line(db.get_project_totals(date_str))}",
+            "En uzun işler:",
+            *(_block_line(b, False) for b in sorted(top, key=lambda b: b["start_ts"])),
+        ]
+    lines += planner_lines(date_str, date_str, "Piyon Planner'da bu güne planlanmış görevler")
+
+    if note_text:
+        lines += ["", "Kullanıcının o gün kendi yazdığı günlük notu:", note_text[:MAX_NOTE_CHARS]]
+    writing = own_writing_lines(sessions, sources)
+    if writing:
+        lines += [
+            "",
+            "Kullanıcının o gün kendi yazdıkları (yalnızca onun mesajları; karşı tarafın yazdıkları kayıtta yok):",
+            *writing,
+        ]
+    elif not note_text:
+        lines += ["", "(Bu gün için kullanıcının kendi yazdığı bir metin yok; yalnızca kayda dayan.)"]
     return "\n".join(lines)

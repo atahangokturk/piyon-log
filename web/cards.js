@@ -1,8 +1,8 @@
 // Piyon Log - kart tipleri.
 // Günlük ve Sohbet sayfaları aynı kartları kullanır; her tipin kendi rengi
 // ve simgesi vardır:
-//   kayıt (▦)        o günün süresi, odağı, en çok projesi
 //   yapay zekâ (✦)   gün / hafta / ay özeti
+//   günlük (❦)       günlük yazısı: kullanıcının ağzından, yazdıklarından
 //   not (✎)          kullanıcının notu ya da gelecek gün için planı
 //   görev (☐)        Piyon Planner'daki görev (bitti / gecikti / açık)
 //   öneri (◆)        yapay zekânın önerdiği görev: "Planner'a ekle"
@@ -54,7 +54,7 @@ const PiyonCards = (() => {
   }
 
   /** Bütün kartların iskeleti: başlık satırı (simge + etiket + eylemler) ve gövde. */
-  function shell(type, label, { meta = "", onOpen = null } = {}) {
+  function shell(type, label, { meta = "" } = {}) {
     const card = el("article", `pc pc-${type}`);
     const head = el("header", "pc-head");
     head.appendChild(el("span", "pc-label", label));
@@ -65,57 +65,38 @@ const PiyonCards = (() => {
     const error = el("div", "pc-error");
     error.hidden = true;
     card.append(head, body, error);
-    if (onOpen) {
-      card.classList.add("pc-clickable");
-      card.addEventListener("click", (e) => {
-        if (e.target.closest("a, button, input, textarea, .md-editor")) return;
-        onOpen();
-      });
-    }
     return { card, head, actions, body, error };
   }
 
   // --- kayıt ---
 
+  /** "3 sa 20 dk · 14 oturum · odak %62" */
   function statsText(day) {
     if (!day.total_seconds) return day.is_future ? "henüz gelmedi" : "kayıt yok";
     const focus = Math.round((day.focus_seconds / day.total_seconds) * 100);
     return `${formatSure(day.total_seconds)} · ${day.session_count} oturum · odak %${focus}`;
   }
 
-  function log(day, { onSessions = null } = {}) {
-    const c = shell("log", "▦ Kayıt");
-    const line = el("div", "pc-stats", statsText(day));
-    c.body.appendChild(line);
-    if (day.top_project) {
-      const chip = el("span", "pc-chip", day.top_project);
-      chip.style.setProperty("--chip", hashColor(day.top_project));
-      c.body.appendChild(chip);
-    }
-    if (onSessions && day.total_seconds) c.actions.appendChild(linkButton("oturumlar →", onSessions));
-    return c.card;
-  }
-
   // --- yapay zekâ özeti ---
 
   /**
-   * @param {object} report   {content, model, created_at}
+   * Yapay zekâ metni kartı (özet ya da günlük yazısı).
+   * @param {object} report   {content, model, created_at, edited_at}
    * @param {object} o
+   * @param {string} [o.type]           kart tipi: "ai" (özet) ya da "diary"
    * @param {string} [o.label]
-   * @param {boolean} [o.compact]       gövde kısaltılır; tıklayınca onOpen
-   * @param {() => void} [o.onOpen]
    * @param {(btn, errorEl) => Promise} [o.onRegenerate]
    * @param {(text) => Promise<object>} [o.onSaveEdit]  düzenleme kaydı; yeni raporu döner
+   * @param {string} [o.confirmIfEdited] elle düzeltilmiş metin yeniden üretilmeden önce sorulacak soru
    */
   function ai(report, o = {}) {
-    const c = shell("ai", o.label || "✦ Yapay zekâ özeti", {
-      meta: o.compact ? "" : report.model || "",
-      onOpen: o.compact ? o.onOpen : null,
-    });
+    let edited = !!report.edited_at;
+    const meta = () => [report.model, edited ? "düzeltildi" : ""].filter(Boolean).join(" · ");
+    const c = shell(o.type || "ai", o.label || "✦ Yapay zekâ özeti", { meta: meta() });
     let content = report.content;
     const renderBody = () => {
       c.body.innerHTML = "";
-      const body = el("div", `md-body${o.compact ? " pc-clamp" : ""}`);
+      const body = el("div", "md-body");
       body.innerHTML = PiyonMarkdown.render(content);
       c.body.appendChild(body);
     };
@@ -130,6 +111,9 @@ const PiyonCards = (() => {
             onSave: async (text) => {
               const saved = await o.onSaveEdit(text);
               content = saved ? saved.content : text;
+              edited = true;
+              const metaEl = c.head.querySelector(".pc-meta");
+              if (metaEl) metaEl.textContent = meta();
             },
             onDone: () => {
               btn.hidden = false;
@@ -142,14 +126,19 @@ const PiyonCards = (() => {
       );
     }
     if (o.onRegenerate) {
-      c.actions.appendChild(linkButton("yeniden oluştur", (btn) => o.onRegenerate(btn, c.error)));
+      c.actions.appendChild(
+        linkButton("yeniden oluştur", (btn) => {
+          if (edited && o.confirmIfEdited && !confirm(o.confirmIfEdited)) return;
+          o.onRegenerate(btn, c.error);
+        })
+      );
     }
     return c.card;
   }
 
   /** Henüz özet yoksa: tek düğmeli, kesik çizgili kart. */
-  function aiEmpty({ label, buttonText, hint = "", onRun }) {
-    const c = shell("ai pc-empty", label || "✦ Yapay zekâ özeti");
+  function aiEmpty({ type = "ai", label, buttonText, hint = "", onRun }) {
+    const c = shell(`${type} pc-empty`, label || "✦ Yapay zekâ özeti");
     const btn = el("button", "pill-btn pill-btn-accent", buttonText);
     btn.type = "button";
     btn.addEventListener("click", (e) => {
@@ -158,16 +147,6 @@ const PiyonCards = (() => {
     });
     c.body.appendChild(btn);
     if (hint) c.body.appendChild(el("div", "pc-sub", hint));
-    return c.card;
-  }
-
-  // --- not ---
-
-  function note(text, { label = "✎ Notum", onOpen = null } = {}) {
-    const c = shell("note", label, { onOpen });
-    const body = el("div", "md-body pc-clamp");
-    body.innerHTML = PiyonMarkdown.render(text);
-    c.body.appendChild(body);
     return c.card;
   }
 
@@ -224,5 +203,5 @@ const PiyonCards = (() => {
     return c.card;
   }
 
-  return { el, linkButton, runWith, shell, statsText, log, ai, aiEmpty, note, task, taskState, proposal, hint };
+  return { el, linkButton, runWith, shell, statsText, ai, aiEmpty, task, taskState, proposal, hint };
 })();

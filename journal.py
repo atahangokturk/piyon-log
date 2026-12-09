@@ -2,7 +2,8 @@
 Piyon Log - günlük: geçmiş, bugün ve gelecek tek görünümde.
 
 Bir tarih aralığının her günü için tek bir kayıt hazırlar: kayıt özeti
-(süre, odak, en çok proje), yapay zekâ özeti, kullanıcının notu ve Piyon
+(süre, odak, en çok proje), yapay zekâ özeti, günlük yazısı (kullanıcının
+ağzından, bkz. ai.write_diary), kullanıcının notu ve Piyon
 Planner'da o güne tarihlenmiş görevler. Aralık geleceğe uzanabilir:
 gelecek günlerde kayıt olmaz ama görev ve plan notu olur. Panelin
 "Günlük" sayfası (sütunlar / hafta / ay görünümleri) bu veriyle çizilir.
@@ -31,6 +32,7 @@ def range_view(start: str, end: str) -> dict:
 
     overviews = db.get_day_overviews(start, end)
     reports = db.get_ai_reports_between(start, end, "day")
+    diaries = db.get_ai_reports_between(start, end, "diary")
     notes = db.get_notes_between(start, end)
     tasks, planner_error = planner.safe_tasks_between(start, end)
 
@@ -54,6 +56,7 @@ def range_view(start: str, end: str) -> dict:
                 "focus_seconds": overview.get("focus_seconds", 0),
                 "top_project": overview.get("top_project"),
                 "ai": reports.get(d),
+                "diary": diaries.get(d),
                 "note": note["content"] if note and note["content"].strip() else None,
                 "tasks": tasks_by_day.get(d, []),
             }

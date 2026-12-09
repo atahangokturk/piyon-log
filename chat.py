@@ -148,6 +148,9 @@ def _tool_gun_detayi(args: dict, include_text: bool, _proposals: list) -> str:
     report = db.get_ai_report(d, "day")
     if report:
         context += f"\n\nKayıtlı gün özeti:\n{report['content']}"
+    diary = db.get_ai_report(d, "diary")
+    if diary:
+        context += f"\n\nKullanıcının o günkü günlük yazısı (onun ağzından):\n{diary['content']}"
     return context
 
 

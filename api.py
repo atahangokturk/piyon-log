@@ -12,7 +12,10 @@ Hata sözleşmesi:
   -> HTTP 200 + {"ok": false, "error": "..."}; panel mesajı olduğu gibi gösterir.
 """
 
+import html
 import os
+import threading
+import webbrowser
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -25,6 +28,7 @@ import db
 import digest
 import journal
 import memory
+import message_sources
 import notes
 import planner
 
@@ -37,6 +41,7 @@ class BadRequest(Exception):
 class Request:
     query: dict = field(default_factory=dict)  # her anahtar için ilk değer
     body: dict = field(default_factory=dict)
+    host: str = ""  # ui_server'ın doğruladığı Host başlığı (ör. 127.0.0.1:8420)
 
     def q(self, name: str, default=None):
         return self.query.get(name, default)
@@ -97,14 +102,16 @@ def _today() -> str:
     return date.today().isoformat()
 
 
-# Masaüstü uygulaması (piyon_log.py) pencereyi gösterme işlevini kaydeder;
-# ikinci kez başlatılan kopya bu yolla çalışan pencereyi açar.
-_show_window_handler = None
+# Masaüstü uygulaması (piyon_log.py) pencereyi gösterme ve uygulamadan
+# düzgünce çıkma işlevlerini kaydeder: ikinci kez başlatılan kopya pencereyi
+# böyle açar; yeni sürüm kurulmadan önce çalışan kopya böyle kapatılır
+# (açık oturum veritabanına yazılarak).
+_desktop = {"show": None, "quit": None}
 
 
-def set_show_window_handler(handler):
-    global _show_window_handler
-    _show_window_handler = handler
+def set_desktop_handlers(show=None, quit=None):
+    _desktop["show"] = show
+    _desktop["quit"] = quit
 
 
 # --- günün kayıtları ---
@@ -223,9 +230,19 @@ def open_data_folder(_req: Request):
 
 @post("/api/window/show")
 def show_window(_req: Request):
-    if _show_window_handler is None:
+    if _desktop["show"] is None:
         return {"ok": False}
-    _show_window_handler()
+    _desktop["show"]()
+    return {"ok": True}
+
+
+@post("/api/app/quit")
+def quit_app(_req: Request):
+    """Uygulamadan tepsideki "Çıkış" gibi çıkar (kurulum öncesi için).
+    Yanıt gönderilsin diye çıkış kısa bir gecikmeyle başlar."""
+    if _desktop["quit"] is None:
+        return {"ok": False}
+    threading.Timer(0.3, _desktop["quit"]).start()
     return {"ok": True}
 
 
@@ -249,6 +266,13 @@ def save_ai_options(req: Request):
     return {"ok": True, **ai_client.public_config()}
 
 
+@get("/api/ai/sources")
+def ai_message_sources(_req: Request):
+    """Günlük yazısına katılabilecek yazı kaynakları (son 30 gün) ve seçim."""
+    selected = list(ai_client.load_config().message_sources)
+    return {"sources": message_sources.list_sources(selected), "lookback_days": message_sources.LOOKBACK_DAYS}
+
+
 @post("/api/ai/test")
 def test_ai(_req: Request):
     return {"ok": True, "message": ai_client.test_connection()}
@@ -265,7 +289,8 @@ def ai_report(req: Request):
 
 @post("/api/ai/report")
 def generate_ai_report(req: Request):
-    return {"ok": True, "report": ai.summarize(str(req.body.get("kind", "day")), req.need_date("date"))}
+    """Özet (day / week / month) ya da günlük yazısı (diary) üretir."""
+    return {"ok": True, "report": ai.generate(str(req.body.get("kind", "day")), req.need_date("date"))}
 
 
 @post("/api/ai/report/edit")
@@ -325,6 +350,65 @@ def planner_overview(_req: Request):
 @post("/api/planner/test")
 def test_planner(_req: Request):
     return {"ok": True, "message": planner.test_connection()}
+
+
+@post("/api/planner/connect")
+def connect_planner(req: Request):
+    """"Planner'a bağlan": onay sayfasını varsayılan tarayıcıda açar."""
+    url = planner.start_connect(f"http://{req.host}/api/planner/callback")
+    webbrowser.open(url)
+    return {"ok": True, "url": url}
+
+
+@get("/api/planner/callback")
+def planner_callback(req: Request):
+    """Planner'da "İzin ver"den sonra tarayıcı buraya döner (bkz. planner.py)."""
+    try:
+        account = planner.finish_connect(req.q("state", ""), req.q("code", ""), req.q("error", ""))
+    except planner.PlannerError as e:
+        page = _callback_page("Bağlantı kurulamadı", str(e), ok=False)
+    else:
+        page = _callback_page(
+            "Piyon Planner bağlandı",
+            f"Piyon Log artık {account} hesabındaki görevlerini görebilir ve yeni görev ekleyebilir. "
+            "Bu sekmeyi kapatıp Piyon Log'a dönebilirsin.",
+            ok=True,
+        )
+        if _desktop["show"] is not None:
+            _desktop["show"]()
+    return Raw(page.encode("utf-8"), "text/html; charset=utf-8", {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+def _callback_page(title: str, text: str, ok: bool) -> str:
+    color = "#34d399" if ok else "#f87171"
+    mark = "✓" if ok else "!"
+    # Adres çubuğundaki tek kullanımlık kod geçmişte kalmasın.
+    return f"""<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>Piyon Log</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a0b0d; color: #e8eaed;
+         font-family: -apple-system, "Segoe UI", sans-serif; }}
+  main {{ max-width: 420px; padding: 32px; text-align: center; }}
+  .mark {{ width: 56px; height: 56px; margin: 0 auto 16px; border-radius: 50%; display: grid; place-items: center;
+          font-size: 26px; font-weight: 700; color: {color}; background: color-mix(in srgb, {color} 15%, transparent); }}
+  h1 {{ margin: 0 0 8px; font-size: 20px; }}
+  p {{ margin: 0; color: #9aa1a9; line-height: 1.6; font-size: 14px; }}
+</style></head>
+<body><main><div class="mark">{mark}</div><h1>{html.escape(title)}</h1><p>{html.escape(text)}</p></main>
+<script>history.replaceState(null, "", location.pathname);</script>
+</body></html>"""
+
+
+@post("/api/planner/disconnect")
+def disconnect_planner(_req: Request):
+    planner.disconnect()
+    return {"ok": True, **planner.public_config()}
+
+
+@get("/api/planner/boards")
+def planner_boards(_req: Request):
+    return {"boards": planner.boards()}
 
 
 @post("/api/planner/task")

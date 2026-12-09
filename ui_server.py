@@ -50,9 +50,9 @@ _CONTENT_TYPES = {
 }
 
 
-def set_show_window_handler(handler):
-    """piyon_log.py'nin pencereyi gösterme işlevini API'ye bağlar."""
-    api.set_show_window_handler(handler)
+def set_desktop_handlers(show=None, quit=None):
+    """piyon_log.py'nin pencereyi gösterme ve çıkma işlevlerini API'ye bağlar."""
+    api.set_desktop_handlers(show=show, quit=quit)
 
 
 def _static_path(url_path: str) -> Path | None:
@@ -75,7 +75,7 @@ class PiyonLogHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/"):
             query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
-            self._dispatch(api.GET_ROUTES.get(parsed.path), api.Request(query=query))
+            self._dispatch(api.GET_ROUTES.get(parsed.path), api.Request(query=query, host=self.headers.get("Host")))
             return
         path = _static_path(parsed.path)
         if path is None:
@@ -92,7 +92,7 @@ class PiyonLogHandler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             self.send_error(400)
             return
-        self._dispatch(api.POST_ROUTES.get(urlparse(self.path).path), api.Request(body=body))
+        self._dispatch(api.POST_ROUTES.get(urlparse(self.path).path), api.Request(body=body, host=self.headers.get("Host")))
 
     def _dispatch(self, handler, request):
         if handler is None:

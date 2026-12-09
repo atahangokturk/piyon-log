@@ -4,6 +4,9 @@ Piyon Log - yapay zekâ özetleri ve gelecek planı.
 - Özet: bir gün, o güne biten 7 gün ya da bir ay için "ne yaptım, odak
   nasıldı, ne yapmalıyım" değerlendirmesi (markdown). `ai_reports`
   tablosunda saklanır, kullanıcı düzeltebilir.
+- Günlük yazısı: günün kaydından ve kullanıcının seçtiği yerlerde (WhatsApp,
+  Telegram, notları...) KENDİ yazdıklarından, onun ağzından kısa bir günlük:
+  gün nasıl geçti, ne düşündü, ne hissetti. Kullanıcı düzeltip saklar.
 - Plan: geçmişe (son özetler) ve Piyon Planner'daki açık görevlere bakıp
   önümüzdeki günler için somut görev önerileri üretir; kullanıcı her birini
   tek tıkla Planner'a ekleyebilir. Geçmişi tutmamızın sebebi gelecek.
@@ -24,6 +27,8 @@ import planner
 from ai_client import AiError
 
 SUMMARY_KINDS = ("day", "week", "month")
+DIARY_KIND = "diary"
+REPORT_KINDS = (*SUMMARY_KINDS, DIARY_KIND)  # panelden üretilip düzeltilebilenler
 PLAN_KIND = "plan"
 PLAN_DAYS = 7
 MAX_PLAN_TASKS = 8
@@ -67,6 +72,10 @@ _BUILDERS = {
 }
 
 
+class NothingToWrite(AiError):
+    """O gün / aralıkta modele verilecek kayıt yok (hata değil, atlanır)."""
+
+
 def _system(instructions: str) -> str:
     return f"{memory.prompt_block()}\n{instructions}".strip()
 
@@ -83,22 +92,32 @@ def get_saved(kind: str, date_str: str):
 
 
 def edit_saved(kind: str, date_str: str, content: str):
-    """Kullanıcının elle düzelttiği özeti kaydeder."""
+    """Kullanıcının elle düzelttiği özeti / günlük yazısını kaydeder."""
+    if kind not in REPORT_KINDS:
+        raise AiError("Bilinmeyen özet türü.")
     if not content.strip():
-        raise AiError("Özet boş bırakılamaz; istersen yeniden oluştur.")
-    if not db.update_ai_report_content(date_str, kind, content):
+        raise AiError("Metin boş bırakılamaz; istersen yeniden oluştur.")
+    if not db.update_ai_report_content(date_str, kind, content, edited_at=_now()):
         raise AiError("Düzenlenecek özet bulunamadı.")
     return db.get_ai_report(date_str, kind)
 
 
-def days_missing_summary(lookback_days: int) -> list[str]:
-    """Son N günde (bugün hariç) kaydı olup özeti olmayan günler, eskiden yeniye."""
+def days_missing(kind: str, lookback_days: int) -> list[str]:
+    """Son N günde (bugün hariç) kaydı olup bu türde ("day" / "diary")
+    yazısı olmayan günler, eskiden yeniye."""
     today = date.today()
     start = (today - timedelta(days=lookback_days)).isoformat()
     end = (today - timedelta(days=1)).isoformat()
     with_data = db.get_day_overviews(start, end)
-    summarized = db.get_ai_reports_between(start, end, "day")
-    return sorted(d for d in with_data if d not in summarized)
+    written = db.get_ai_reports_between(start, end, kind)
+    return sorted(d for d in with_data if d not in written)
+
+
+def generate(kind: str, date_str: str) -> dict:
+    """Panelden ve otomatik işten: özet ya da günlük yazısı üretir."""
+    if kind == DIARY_KIND:
+        return write_diary(date_str)
+    return summarize(kind, date_str)
 
 
 def summarize(kind: str, date_str: str) -> dict:
@@ -115,7 +134,7 @@ def summarize(kind: str, date_str: str) -> dict:
 
     context = _BUILDERS[kind](date_str, cfg.include_text)
     if not context:
-        raise AiError("Bu aralıkta özetlenecek kayıt yok.")
+        raise NothingToWrite("Bu aralıkta özetlenecek kayıt yok.")
 
     content = ai_client.complete(_system(_COMMON_RULES + "Çıktı biçimi (markdown):\n" + _SUMMARY_FORMATS[kind]), context, cfg=cfg)
     db.save_ai_report(date_str, kind, content, cfg.model, _now())
@@ -127,6 +146,53 @@ def month_key_date(date_str: str) -> str:
     """Bir ayın özetinin saklandığı gün: ayın son günü."""
     d = date.fromisoformat(date_str)
     return d.replace(day=calendar.monthrange(d.year, d.month)[1]).isoformat()
+
+
+# --- günlük yazısı ---
+
+_DIARY_SYSTEM = (
+    "Sen kullanıcının günlüğünü onun ağzından yazan yardımcısısın. Sana günün "
+    "kaydını ve kullanıcının o gün kendi yazdıklarını (mesajları, notları) "
+    "veriyoruz; sen bunlardan onun yazacağı gibi, birinci tekil şahısla ('ben') "
+    "kısa bir günlük yazısı çıkarırsın. Kullanıcıyı hafızadaki bilgilere göre "
+    "tanıyorsun. Kurallar:\n"
+    "- Türkçe, sıcak ve sade yaz; rapor gibi değil, günlük gibi. Kullanıcının "
+    "kendi üslubuna yakın ol.\n"
+    "- Düşünce ve duyguları YALNIZCA kullanıcının kendi yazdıklarından çıkar. "
+    "Yazmadığı bir duyguyu uydurma; emin değilsen daha az şey söyle.\n"
+    "- Anlamlı yerlerde onun kendi cümlelerinden kısa alıntılar yapabilirsin "
+    "(tırnak içinde).\n"
+    "- Mesajlarda geçen kişileri adlarıyla anabilirsin ama onların özel "
+    "ayrıntılarını açma; odak kullanıcının kendisi.\n"
+    "- Yazılanlar klavye kaydıdır: yazım hataları ve yarım cümleler olabilir; "
+    "anlamı çıkar, hataları tekrarlama.\n"
+    "- [SAYI], [MAIL] gibi etiketler gizlenmiş bilgidir, yorumlama.\n"
+    "- Süre, sayı ve uygulama adı yığını yapma; ne yaptığımı birkaç cümlede anlat.\n"
+    "- Yalnızca aşağıdaki başlıkları kullan; içi boş kalacak başlığı hiç yazma.\n\n"
+    "Çıktı biçimi (markdown):\n"
+    "## Günüm\nBir-iki paragraf: gün nasıl geçti, neyle uğraştım, neler oldu.\n"
+    "## Düşüncelerim ve duygularım\nYazdıklarımdan çıkan düşünceler, sevinçler, "
+    "endişeler, kafamı meşgul edenler.\n"
+    "## Aklımda kalanlar\nKararlar, fikirler, öğrendiklerim, kendime notlar "
+    "(madde madde, en fazla 5)."
+)
+
+
+def write_diary(date_str: str) -> dict:
+    """Bir gün için kullanıcının ağzından günlük yazısı üretip kaydeder.
+
+    Kullanıcının kendi yazdıkları yalnızca Ayarlar'da seçtiği kaynaklardan
+    gelir (bkz. message_sources.py); hiçbiri seçili değilse yazı yalnızca
+    günün kaydına dayanır.
+    """
+    cfg = ai_client.require_config()
+    context = ai_context.build_diary_context(date_str, set(cfg.message_sources))
+    if not context:
+        raise NothingToWrite("Bu gün için yazılacak bir şey yok.")
+    content = ai_client.complete(_system(_DIARY_SYSTEM), context, cfg=cfg, temperature=0.7)
+    db.save_ai_report(date_str, DIARY_KIND, content, cfg.model, _now())
+    memory.learn_async(content, f"gunluk:{date_str}")
+    return db.get_ai_report(date_str, DIARY_KIND)
 
 
 # --- gelecek planı ---

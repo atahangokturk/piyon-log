@@ -2,6 +2,7 @@
 // Görünümler (journal-views.js) ve gün çekmecesi (journal-day.js) bu
 // parçalarla çizilir. Her parça bir `ctx` alır:
 //   ctx.today, ctx.aiConfigured, ctx.plannerConnected, ctx.plannerError
+//   ctx.diarySources    günlük yazısı için seçili yazı kaynağı sayısı
 //   ctx.reload()        veriyi yeniden çekip sahibini yeniden çizer
 //   ctx.openDay(date)   gün çekmecesini açar
 //   ctx.goSessions(date), ctx.goSettings()
@@ -11,41 +12,74 @@ const PiyonJournalParts = (() => {
   const { el } = PiyonCards;
   const D = PiyonDates;
 
-  // --- yapay zekâ özeti (gün / hafta / ay) ---
+  // --- yapay zekâ metinleri: özet (gün / hafta / ay) ve günlük yazısı ---
+
+  /** Yapay zekâya bir metin yazdırır; bitince sahibini yeniden çizer. */
+  async function generate(kind, date, btn, errorEl, ctx, busyText = "özetleniyor…") {
+    const ok = await PiyonCards.runWith(btn, busyText, () => PiyonApi.generateReport(kind, date), errorEl);
+    if (ok) ctx.reload();
+  }
 
   /**
-   * Özet varsa özet kartı, yoksa "özetle" düğmeli kart; yapay zekâ ayarlı
-   * değilse Ayarlar'a yönlendiren bilgi kartı. Özetlenecek bir şey yoksa null.
+   * Metin varsa kartı, yoksa "özetle / yaz" düğmeli kart; yapay zekâ ayarlı
+   * değilse Ayarlar'a yönlendiren bilgi kartı. Üretilecek bir şey yoksa null.
+   * kind: day | week | month | diary; o.type kartın tipi ("ai" ya da "diary").
    */
   function summaryCard(kind, date, report, ctx, o = {}) {
-    const run = async (btn, errorEl) => {
-      const ok = await PiyonCards.runWith(btn, "özetleniyor…", () => PiyonApi.summarize(kind, date), errorEl);
-      if (ok) ctx.reload();
-    };
+    const run = (btn, errorEl) => generate(kind, date, btn, errorEl, ctx, o.busyText);
     if (report) {
       return PiyonCards.ai(report, {
+        type: o.type,
         label: o.label,
-        compact: !!o.compact,
-        onOpen: o.onOpen,
-        onRegenerate: ctx.aiConfigured && !o.compact && o.canRun !== false ? run : null,
-        onSaveEdit: o.compact ? null : (text) => PiyonApi.editReport(kind, date, text),
+        onRegenerate: ctx.aiConfigured && o.canRun !== false ? run : null,
+        onSaveEdit: (text) => PiyonApi.editReport(kind, date, text),
+        confirmIfEdited: "Bu metni elle düzelttin. Silinip yerine yenisi yazılsın mı?",
       });
     }
     if (!o.canRun) return null;
-    if (!ctx.aiConfigured) {
-      return o.compact ? null : PiyonCards.hint("Yapay zekâ henüz ayarlanmadı.", "Ayarlar →", ctx.goSettings);
-    }
-    return PiyonCards.aiEmpty({ label: o.label, buttonText: o.buttonText || "✦ Özetle", hint: o.hint, onRun: run });
+    if (!ctx.aiConfigured) return PiyonCards.hint("Yapay zekâ henüz ayarlanmadı.", "Ayarlar →", ctx.goSettings);
+    return PiyonCards.aiEmpty({ type: o.type, label: o.label, buttonText: o.buttonText || "✦ Özetle", hint: o.hint, onRun: run });
   }
 
-  function daySummaryCard(day, ctx, { compact = false } = {}) {
+  function daySummaryCard(day, ctx) {
     return summaryCard("day", day.date, day.ai, ctx, {
-      compact,
-      label: compact ? "✦ Özet" : "✦ Yapay zekâ özeti",
-      onOpen: () => ctx.openDay(day.date),
+      label: "✦ Yapay zekâ özeti",
       canRun: !day.is_future && day.total_seconds > 0,
       buttonText: day.is_today ? "✦ Şimdiye kadarını özetle" : "✦ Bu günü özetle",
     });
+  }
+
+  /**
+   * Günlük yazısı: kullanıcının ağzından, günün kaydından ve seçtiği
+   * yerlerde (WhatsApp, Telegram, notları…) kendi yazdıklarından.
+   */
+  function diaryCard(day, ctx) {
+    const card = summaryCard("diary", day.date, day.diary, ctx, {
+      type: "diary",
+      label: "❦ Günlük yazım",
+      busyText: "yazılıyor…",
+      canRun: !day.is_future && day.total_seconds > 0,
+      buttonText: day.is_today ? "❦ Bugünün günlüğünü yaz" : "❦ Bu günün günlüğünü yaz",
+      hint: ctx.diarySources
+        ? "Günün kaydından ve seçtiğin yerlerde yazdıklarından, senin ağzından bir günlük yazısı çıkarır: gün nasıl geçti, ne düşündün, ne hissettin. Düzeltip saklarsın."
+        : "Şimdilik yalnızca günün kaydından yazar. Düşüncelerini ve duygularını da katması için yazdığın yerleri (WhatsApp, Telegram…) seç:",
+    });
+    if (card && !day.diary && !ctx.diarySources && ctx.aiConfigured) {
+      card.querySelector(".pc-body").appendChild(PiyonCards.linkButton("Ayarlar →", ctx.goSettings));
+    }
+    return card;
+  }
+
+  /**
+   * Listelerde günün izi: günlük yazısı, yoksa özet, yoksa not; düz metin.
+   * Başlık, tablo ve ayraç satırları atılır (kısa metinde okunmazlar).
+   */
+  function dayTrace(day, n) {
+    const text = (md) => PiyonMarkdown.plain(md.replace(/^\s*(#|\||-{3,}|\*{3,}).*$/gm, ""), n);
+    if (day.diary) return { kind: "diary", text: text(day.diary.content) };
+    if (day.ai) return { kind: "ai", text: text(day.ai.content) };
+    if (day.note) return { kind: "note", text: text(day.note) };
+    return null;
   }
 
   // --- not / plan notu ---
@@ -114,67 +148,55 @@ const PiyonJournalParts = (() => {
     return null;
   }
 
-  // --- bir günün tamamı (Bugün sütunu ve gün çekmecesi) ---
-
-  function fullDay(container, day, ctx) {
-    if (!day.is_future) {
-      container.appendChild(PiyonCards.log(day, { onSessions: () => ctx.goSessions(day.date) }));
-    }
-    const summary = daySummaryCard(day, ctx);
-    if (summary) container.appendChild(summary);
-    container.appendChild(noteEditorCard(day, ctx));
-
-    const tasks = el("div", "jr-planner");
-    tasks.appendChild(el("div", "jr-sub", "☐ Piyon Planner"));
+  function dayTasks(day, ctx) {
+    const box = el("div", "jr-planner");
+    box.appendChild(el("div", "jr-sub", "☐ Piyon Planner"));
     const hint = plannerHint(ctx);
     if (hint) {
-      tasks.appendChild(hint);
-    } else {
-      if (!day.tasks.length) tasks.appendChild(el("div", "jr-faint", "Bu güne tarihli görev yok."));
-      for (const t of day.tasks) tasks.appendChild(PiyonCards.task(t, { today: ctx.today }));
-      tasks.appendChild(taskAdder(day.date, ctx));
+      box.appendChild(hint);
+      return box;
     }
-    container.appendChild(tasks);
-  }
-
-  // --- listelerde kısa gün grubu (Geçmiş / Gelecek sütunları, hafta) ---
-
-  function dayHead(day, ctx, { short = false } = {}) {
-    const head = el("button", "jr-day-head");
-    head.type = "button";
-    head.title = "Günü aç";
-    head.appendChild(el("span", "jr-day-title", short ? D.shortDay(day.date) : D.dayTitle(day.date, ctx.today)));
-    const info = day.is_future
-      ? day.tasks.length ? `${day.tasks.length} görev` : ""
-      : day.total_seconds ? PiyonCards.statsText(day).split(" · ").filter((_, i) => i !== 1).join(" · ") : "kayıt yok";
-    head.appendChild(el("span", "jr-day-info", info));
-    head.addEventListener("click", () => ctx.openDay(day.date));
-    return head;
-  }
-
-  /** Kısa kartlar: özet, not, görevler. Hiçbiri yoksa ince bir "boş" satırı. */
-  function dayCards(day, ctx) {
-    const box = el("div", "jr-day-cards");
-    const summary = daySummaryCard(day, ctx, { compact: true });
-    if (summary) box.appendChild(summary);
-    if (day.note) box.appendChild(PiyonCards.note(day.note, { label: noteLabel(day), onOpen: () => ctx.openDay(day.date) }));
+    if (!day.tasks.length) box.appendChild(el("div", "jr-faint", "Bu güne tarihli görev yok."));
     for (const t of day.tasks) box.appendChild(PiyonCards.task(t, { today: ctx.today }));
-    if (!box.children.length) {
-      const empty = el("button", "jr-day-empty", day.is_future || day.is_today ? "＋ plan / not yaz" : "—");
-      empty.type = "button";
-      empty.addEventListener("click", () => ctx.openDay(day.date));
-      box.appendChild(empty);
-    }
+    box.appendChild(taskAdder(day.date, ctx));
     return box;
   }
 
-  function dayGroup(day, ctx, opts = {}) {
-    const g = el("div", "jr-day");
-    if (day.is_today) g.classList.add("jr-day-today");
-    if (day.is_future) g.classList.add("jr-day-future");
-    if (day.top_project) g.style.setProperty("--day-color", hashColor(day.top_project));
-    g.append(dayHead(day, ctx, opts), dayCards(day, ctx));
-    return g;
+  // --- günün sayfası (Akış'ta açık gün ve gün çekmecesi) ---
+
+  /** Sayfa başı: büyük gün numarası, ay ve gün adı, kaydın kısa dökümü. */
+  function pageHead(day, ctx) {
+    const d = D.parse(day.date);
+    const head = el("header", "jr-page-head");
+    head.appendChild(el("div", "jr-page-num", String(d.getDate())));
+
+    const titles = el("div", "jr-page-titles");
+    titles.appendChild(el("div", "jr-page-month", `${D.AYLAR[d.getMonth()]} ${d.getFullYear()}`));
+    titles.appendChild(el("div", "jr-page-weekday", `${D.weekdayName(day.date)} · ${D.relativeDay(day.date, ctx.today)}`));
+    head.appendChild(titles);
+
+    const stats = el("div", "jr-page-stats");
+    if (!day.is_future) stats.appendChild(el("div", "", PiyonCards.statsText(day)));
+    const row = el("div", "jr-page-statrow");
+    if (day.top_project) row.appendChild(projectChip(day.top_project));
+    if (day.total_seconds) row.appendChild(PiyonCards.linkButton("oturumlar →", () => ctx.goSessions(day.date)));
+    if (row.children.length) stats.appendChild(row);
+    head.appendChild(stats);
+    return head;
+  }
+
+  function projectChip(name) {
+    const chip = el("span", "jr-chip", name);
+    chip.style.setProperty("--chip", hashColor(name));
+    return chip;
+  }
+
+  /** Bir günün tamamı: sayfa başı, günlük yazısı, özet, not, görevler. */
+  function fullDay(container, day, ctx) {
+    container.appendChild(pageHead(day, ctx));
+    for (const part of [diaryCard(day, ctx), daySummaryCard(day, ctx), noteEditorCard(day, ctx), dayTasks(day, ctx)]) {
+      if (part) container.appendChild(part);
+    }
   }
 
   // --- yapay zekâ planı (gelecek 7 gün) ---
@@ -220,5 +242,8 @@ const PiyonJournalParts = (() => {
     return c.card;
   }
 
-  return { summaryCard, daySummaryCard, noteEditorCard, taskGroup, taskAdder, plannerHint, fullDay, dayHead, dayCards, dayGroup, planSection };
+  return {
+    generate, summaryCard, diaryCard, daySummaryCard, dayTrace, noteLabel, noteEditorCard,
+    taskGroup, taskAdder, plannerHint, projectChip, pageHead, fullDay, planSection,
+  };
 })();

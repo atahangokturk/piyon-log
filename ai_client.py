@@ -21,6 +21,7 @@ import requests
 
 import config
 import db
+import message_sources
 
 PRESETS = {
     "ollama": {
@@ -67,6 +68,10 @@ class AiConfig:
     include_text: bool = False  # yazılan metinler + notlar modele gitsin mi
     auto_daily: bool = False  # biten günleri arka planda özetle
     auto_memory: bool = True  # özet ve sohbetlerden hafızayı kendiliğinden güncelle
+    auto_diary: bool = False  # biten günlerin günlük yazısını arka planda yaz
+    # günlük yazısına metni katılacak kaynaklar (bkz. message_sources.py);
+    # include_text'ten bağımsızdır, varsayılan: hiçbiri
+    message_sources: tuple = ()
 
     @property
     def is_local(self) -> bool:
@@ -90,7 +95,16 @@ def load_config() -> AiConfig:
         include_text=raw.get("ai.include_text") == "1",
         auto_daily=raw.get("ai.auto_daily") == "1",
         auto_memory=raw.get("ai.auto_memory", "1") == "1",
+        auto_diary=raw.get("ai.auto_diary") == "1",
+        message_sources=tuple(_load_sources(raw.get("ai.message_sources"))),
     )
+
+
+def _load_sources(value: str | None) -> list[str]:
+    try:
+        return message_sources.normalize(json.loads(value or "[]"))
+    except (ValueError, TypeError):
+        return []
 
 
 def require_config() -> AiConfig:
@@ -111,6 +125,8 @@ def public_config() -> dict:
         "include_text": cfg.include_text,
         "auto_daily": cfg.auto_daily,
         "auto_memory": cfg.auto_memory,
+        "auto_diary": cfg.auto_diary,
+        "message_sources": list(cfg.message_sources),
         "configured": cfg.configured,
         "is_local": cfg.is_local,
         "presets": PRESETS,
@@ -149,12 +165,15 @@ def save_config(data: dict):
     db.set_settings(values)
 
 
-OPTION_KEYS = ("include_text", "auto_daily", "auto_memory")
+OPTION_KEYS = ("include_text", "auto_daily", "auto_memory", "auto_diary")
 
 
 def save_options(data: dict):
-    """Sağlayıcıya dokunmadan sadece aç/kapa seçeneklerini kaydeder."""
+    """Sağlayıcıya dokunmadan sadece seçenekleri (aç/kapa ve mesaj
+    kaynakları) kaydeder."""
     values = {f"ai.{k}": "1" if data[k] else "0" for k in OPTION_KEYS if k in data}
+    if "message_sources" in data:
+        values["ai.message_sources"] = json.dumps(message_sources.normalize(data["message_sources"]))
     if not values:
         raise AiError("Kaydedilecek seçenek yok.")
     db.set_settings(values)
@@ -216,9 +235,9 @@ def chat(
     return {"content": content, "tool_calls": message.get("tool_calls") or []}
 
 
-def complete(system: str, user: str, *, cfg: AiConfig | None = None) -> str:
+def complete(system: str, user: str, *, cfg: AiConfig | None = None, temperature: float = 0.4) -> str:
     """Tek soruluk çağrı: sistem talimatı + kullanıcı metni -> yanıt metni."""
-    reply = chat([{"role": "system", "content": system}, {"role": "user", "content": user}], cfg=cfg)
+    reply = chat([{"role": "system", "content": system}, {"role": "user", "content": user}], temperature=temperature, cfg=cfg)
     if not reply["content"]:
         raise AiError("Model boş yanıt döndürdü.")
     return reply["content"]

@@ -1,15 +1,17 @@
 """
-Piyon Log - otomatik günlük özet.
+Piyon Log - otomatik günlük özet ve günlük yazısı.
 
-Ayarlardan "her günü otomatik özetle" açıksa, arka planda saatte bir:
-- son LOOKBACK_DAYS gün içinde kaydı olup özeti olmayan günleri (bugün
-  hariç; gün bitmeden özetlenmez) birer birer özetler;
-- biten son haftanın (Pazartesi–Pazar) ve biten son ayın özeti yoksa
-  onları da çıkarır.
+Ayarlarda açıksa, arka planda saatte bir:
+- "biten günleri özetle" (ai.auto_daily): son LOOKBACK_DAYS gün içinde
+  kaydı olup özeti olmayan günleri (bugün hariç; gün bitmeden özetlenmez)
+  birer birer özetler; biten son haftanın (Pazartesi–Pazar) ve biten son
+  ayın özeti yoksa onları da çıkarır.
+- "günlük yazısını kendiliğinden yaz" (ai.auto_diary): aynı günler için
+  eksik günlük yazılarını yazar (özetten sonra; yazı özeti de kullanır).
 Böylece günlük, kullanıcı hiçbir şeye basmadan kendiliğinden dolar.
 
-Varsayılan olarak kapalıdır: çevrim içi bir sağlayıcıda her özet küçük
-de olsa bir ücret ve veri gönderimi demektir.
+İkisi de varsayılan olarak kapalıdır: çevrim içi bir sağlayıcıda her
+yazı küçük de olsa bir ücret ve veri gönderimi demektir.
 """
 
 import threading
@@ -43,21 +45,19 @@ class AutoSummarizer:
                 return
 
     def run_once(self) -> int:
-        """Eksik gün/hafta/ay özetlerini çıkarır; üretilen özet sayısını döner."""
+        """Eksik özetleri ve günlük yazılarını çıkarır; üretilen yazı sayısını döner."""
         try:
             cfg = ai_client.load_config()
-            if not (cfg.auto_daily and cfg.configured):
+            if not cfg.configured:
                 return 0
             done = 0
-            for kind, date_str in _missing_jobs():
+            for kind, date_str in _missing_jobs(cfg):
                 if self._stop.is_set():
                     break
                 try:
-                    ai.summarize(kind, date_str)
-                except ai_client.AiError as e:
-                    if "kayıt yok" in str(e):
-                        continue  # o aralıkta kayıt yoksa özetlenecek bir şey de yok
-                    raise
+                    ai.generate(kind, date_str)
+                except ai.NothingToWrite:
+                    continue  # o aralıkta kayıt yoksa yazılacak bir şey de yok
                 done += 1
             return done
         except ai_client.AiError as e:
@@ -69,16 +69,22 @@ class AutoSummarizer:
             return 0
 
 
-def _missing_jobs() -> list[tuple[str, str]]:
-    """(tür, tarih) listesi: eksik gün özetleri, biten hafta ve biten ay."""
-    jobs = [("day", d) for d in ai.days_missing_summary(LOOKBACK_DAYS)]
+def _missing_jobs(cfg: ai_client.AiConfig) -> list[tuple[str, str]]:
+    """(tür, tarih) listesi: eksik gün özetleri, biten hafta ve ay, eksik
+    günlük yazıları. Ayarda kapalı olan tür listeye girmez."""
+    jobs = []
+    if cfg.auto_daily:
+        jobs += [("day", d) for d in ai.days_missing("day", LOOKBACK_DAYS)]
 
-    today = date.today()
-    last_sunday = (today - timedelta(days=today.weekday() + 1)).isoformat()
-    if not db.get_ai_report(last_sunday, "week"):
-        jobs.append(("week", last_sunday))
+        today = date.today()
+        last_sunday = (today - timedelta(days=today.weekday() + 1)).isoformat()
+        if not db.get_ai_report(last_sunday, "week"):
+            jobs.append(("week", last_sunday))
 
-    last_month_end = (today.replace(day=1) - timedelta(days=1)).isoformat()
-    if not db.get_ai_report(last_month_end, "month"):
-        jobs.append(("month", last_month_end))
+        last_month_end = (today.replace(day=1) - timedelta(days=1)).isoformat()
+        if not db.get_ai_report(last_month_end, "month"):
+            jobs.append(("month", last_month_end))
+
+    if cfg.auto_diary:
+        jobs += [(ai.DIARY_KIND, d) for d in ai.days_missing(ai.DIARY_KIND, LOOKBACK_DAYS)]
     return jobs

@@ -288,26 +288,34 @@ Uyarı almamak için proje klasörünü Defender istisnalarına ekleyebilirsiniz
 
 ## Günlük: geçmiş, bugün, gelecek
 
-Soldaki **Günlük** sayfasının üç görünümü vardır (üstteki düğmelerle):
+Günlük bir pano değil, bir defterdir: günler dikey bir zaman çizgisine
+dizilir, açık gün bir kâğıt sayfası gibi durur, günlük yazısı kitap
+harfiyle okunur. Soldaki **Günlük** sayfasının üç görünümü vardır (üstteki
+düğmelerle):
 
-- **Sütunlar — Geçmiş | Bugün | Gelecek:** Solda önceki 7 gün (özet, not,
-  o güne tarihli görevler — plan ile gerçekleşen yan yana), ortada bugün
-  (kayıt, yapay zekâ özeti, not editörü, Planner görevleri, gecikmiş
-  görevler), sağda sonraki 7 gün (yapay zekâ planı, tarihli görevler, plan
-  notları, tarihsiz görevler). ‹ › ile gün gün kaydırılır.
-- **Hafta:** Pazartesi–pazar yedi sütun, üstte **hafta özeti** ve (hafta
-  bitmediyse) **plan**.
-- **Ay:** Takvim; her gün çalışma yoğunluğuna göre renklenir, üzerinde
-  özetin ilk satırı ve işaretler (✦ özet, ✎ not/plan, ☐ bitmiş/toplam
-  görev, kırmızı ☐ gecikmiş). Üstte **ay özeti**, satır sonundaki ›/✦ ile
-  o haftaya geçilir.
+- **Akış — geçmiş · bugün · gelecek:** Yukarıda önceki 7 gün (her günün
+  kaydı, günlük yazısından ya da özetinden birkaç satır, o güne tarihli
+  görevler — plan ile gerçekleşen yan yana), ortada seçili günün açık
+  sayfası (kayıt, günlük yazısı, yapay zekâ özeti, not editörü, Planner
+  görevleri, gecikmiş görevler), aşağıda sonraki 7 gün (yapay zekâ planı,
+  tarihli görevler, plan notları, tarihsiz görevler). Sayfa bugünde açılır;
+  yukarı kaydırınca geçmiş, aşağı kaydırınca gelecek. ‹ › ile gün gün
+  ilerlenir. Kısa günlerdeki "❦ günlüğünü yaz" / "✦ özetle" eksik metni
+  yerinde yazdırır.
+- **Hafta:** Üstte **hafta özeti** (bölüm başı gibi), altında pazartesi–pazar
+  zaman çizgisi; hafta bitmediyse gelecek günlerin başında **plan**.
+- **Ay:** Çizgili defter takvimi; her günün altındaki mürekkep çizgisinin
+  uzunluğu o gün çalışılan süreyi, rengi en çok uğraşılan projeyi gösterir.
+  Üzerinde günlük yazısının (yoksa özetin) ilk satırı ve işaretler
+  (❦ günlük yazısı, ✦ özet, ✎ not/plan, ☐ bitmiş/toplam görev, kırmızı ☐
+  gecikmiş). Üstte **ay özeti**, satır sonundaki ›/✦ ile o haftaya geçilir.
 
-**Kart tipleri:** ▦ kayıt (süre, odak, en çok proje) · ✦ yapay zekâ özeti ·
-✎ not / plan · ☐ Planner görevi (bitti / gecikti / açık) · ◆ yapay zekâ
-önerisi ("Planner'a ekle").
+**İşaretler:** ❦ günlük yazısı · ✦ yapay zekâ özeti · ✎ not / plan ·
+☐ Planner görevi (bitti / gecikti / açık) · ◆ yapay zekâ önerisi ("Planner'a ekle").
 
 Herhangi bir güne tıklayınca sağdan **gün çekmecesi** açılır: o günün
-tamamı, özeti düzenleme / yeniden oluşturma, not editörü ve o güne görev
+sayfası, günlük yazısını ve özeti düzenleme / yeniden oluşturma (elle
+düzelttiğiniz bir metin, onayınız olmadan yeniden yazılmaz), not editörü ve o güne görev
 ekleme. Gelecek günler de açılır: plan notu yazılır, görev eklenir.
 
 **Plan:** "◆ Bu 7 günü planla", son özetlerden, notlardan, hafızadan,
@@ -320,6 +328,25 @@ arka planda kendiliğinden özetle" açılırsa bu iş saatte bir kendiliğinden
 yapılır.
 
 Notlar ve özetler o günün `.md` / PDF raporuna da eklenir.
+
+## Günlük yazısı
+
+Piyon Log her gün için **sizin ağzınızdan** kısa bir günlük yazısı
+çıkarır (❦): gün nasıl geçti, ne düşündünüz, ne hissettiniz, aklınızda ne
+kaldı. Günün kaydını ve sizin **kendi yazdıklarınızı** okur; yazdıklarınız
+yalnızca **Ayarlar → Günlük yazısı ve mesajlar** bölümünde seçtiğiniz
+yerlerden gelir: WhatsApp, Telegram, Discord gibi mesajlaşma uygulamaları,
+herhangi bir uygulama ya da site, Günlük'e yazdığınız notlar. Liste son 30
+günde nerede ne kadar yazdığınızı gösterir; seçim hemen kaydedilir.
+
+- Kayıtta yalnızca sizin klavyeyle yazdıklarınız vardır; size gelen
+  mesajlar hiç kaydedilmez.
+- Hiçbir yer seçilmezse günlük yazısı yalnızca günün kaydından yazılır.
+- Yazıyı gün çekmecesinden "❦ Bu günün günlüğünü yaz" ile alır, düzeltip
+  saklarsınız. "Biten günlerin günlük yazısını kendiliğinden yaz" açılırsa
+  her gün ertesi gün hazır olur.
+- Hafıza günlük yazılarından da öğrenir; sohbet bir günü incelerken o
+  günün yazısını da okur.
 
 ## Notlar
 
@@ -350,19 +377,31 @@ bu bilgilerle başlar. Kendiliğinden öğrenme Hafıza sayfasından kapatılabi
 
 ## Piyon Planner
 
-Ayarlar'dan Piyon Planner API adresi (varsayılan
-`https://api.planner.piyon.co`), API anahtarı ve kullanıcı kimliğiniz
-girilir (pano boş bırakılırsa kişisel pano `main_<kullanıcı>` kullanılır).
+**Bağlanmak:** Ayarlar → Piyon Planner → **Planner'a bağlan**. Tarayıcıda
+Piyon Planner açılır; giriş yapıp **İzin ver**'e basarsınız, tarayıcı bu
+bilgisayara döner ve bağlantı kendiliğinden kurulur. Anahtar, kullanıcı
+kimliği ya da adres yazmanız gerekmez. Bağlandıktan sonra hangi panonun
+kullanılacağını seçersiniz (varsayılan: kişisel pano). Bağlantıyı Log'dan
+("Bağlantıyı kes") ya da Planner'dan (Profil → Bağlı uygulamalar) istediğiniz
+an kesebilirsiniz.
+
+Arka planda: Log, Planner'dan yalnızca sizin panolarınıza erişen, size
+özel bir anahtar alır (tek kullanımlık kod + PKCE; anahtar Log'un şifreli
+veritabanında durur, panele geri gönderilmez). Log görevleri okur ve yeni
+görev ekler; silemez, Planner'daki başka verilerinize erişemez. Ham kayıt,
+klavye metni ve günlük yazısı Planner'a gönderilmez. Kendi Planner
+sunucunuzu kullanıyorsanız adresleri "Gelişmiş" bölümünden değiştirirsiniz.
+
 Bağlantı iki yönlüdür:
 
 - Planner görevleri Günlük'te günlerine yerleşir; yapay zekâ özetleri o
   günün planıyla yapılanı karşılaştırır.
 - Plan ve sohbet önerileri, gün çekmecesindeki "görev ekle" kutusu
-  Planner'a görev yazar (ilk sütuna, `piyon-log` etiketiyle).
+  Planner'a görev yazar (panonun ilk sütununa, `piyon-log` etiketiyle).
 
 ## Yapay zekâ
 
-Özetler (gün / hafta / ay), plan, sohbet ve hafıza aynı sağlayıcıyı
+Özetler (gün / hafta / ay), günlük yazısı, plan, sohbet ve hafıza aynı sağlayıcıyı
 kullanır; **Ayarlar** sayfasından seçilir. Hepsi OpenAI uyumlu tek bir
 istemciyle konuşur:
 
@@ -380,14 +419,18 @@ API anahtarı alıp Ayarlar'a yapıştırın.
 Modele giden veri: pencere başlıkları, sekme adresleri (sorgusuz),
 uygulama/proje adları, süreler, hafıza ve (bağlıysa) Planner görevleri.
 **Klavyeyle yazdığınız metinler ve notlarınız varsayılan olarak
-gönderilmez**; ayarlardaki kutucukla açıkça izin verirseniz gönderilir.
+gönderilmez**; ayarlardaki kutucukla açıkça izin verirseniz özetlerde ve
+sohbette gönderilir. Günlük yazısı ise yalnızca sizin seçtiğiniz yerlerde
+(ör. WhatsApp) yazdıklarınızı, sansürden geçmiş hâliyle ve yalnızca o yazı
+için gönderir; mesajlarınızda geçen kişilerin adları da bu metnin
+içindedir.
 API anahtarları şifreli veritabanında saklanır ve panele bile geri
 gösterilmez.
 
 ## Güvenlik ve gizlilik notları
 
 - Tüm veri lokaldir. Ağ istekleri yalnızca sizin ayarladığınız iki yere
-  gider: yapay zekâ sağlayıcısı (özet, plan, sohbet; Ollama seçiliyse
+  gider: yapay zekâ sağlayıcısı (özet, günlük yazısı, plan, sohbet; Ollama seçiliyse
   yalnızca `localhost`) ve Piyon Planner. İkisi de ayarlanmadıkça hiçbir
   istek yapılmaz.
 - Panel sunucusu yalnızca kendi adresinden (`127.0.0.1:8420`) gelen
@@ -412,14 +455,15 @@ piyon-log/
 ├── active_window.py         # ön plandaki pencereyi okuma
 ├── browser_url.py           # tarayıcı sekme adresini okuma (UI Automation)
 ├── ai_client.py             # OpenAI uyumlu model istemcisi + yapay zekâ ayarları
-├── ai_context.py            # modele giden bağlam (gün / hafta / ay / plan)
-├── ai.py                    # özetler (gün / hafta / ay) ve 7 günlük plan
+├── ai_context.py            # modele giden bağlam (gün / hafta / ay / plan / günlük yazısı)
+├── message_sources.py       # günlük yazısına yazdıkları katılan uygulama / siteler
+├── ai.py                    # özetler (gün / hafta / ay), günlük yazısı ve 7 günlük plan
 ├── chat.py                  # sohbet: araç çağırma, görev önerileri
 ├── memory.py                # hafıza: seni tanıyan kısa bilgiler
 ├── planner.py               # Piyon Planner bağlantısı (görev okuma / ekleme)
 ├── notes.py                 # notlar: serbest + günlük notları tek listede
-├── auto_summary.py          # isteğe bağlı otomatik özet (gün / hafta / ay)
-├── journal.py               # günlük: aralık verisi (kayıt + özet + not + görev)
+├── auto_summary.py          # isteğe bağlı otomatik özet ve günlük yazısı
+├── journal.py               # günlük: aralık verisi (kayıt + özet + günlük yazısı + not + görev)
 ├── api.py                   # panelin HTTP uç noktaları (rota tabloları)
 ├── redact.py                # metin sansürleme / temizleme katmanı
 ├── crypto_key.py            # DPAPI ile korunan veritabanı şifreleme anahtarı

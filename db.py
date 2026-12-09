@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS settings (
 
 CREATE TABLE IF NOT EXISTS ai_reports (
     date       TEXT NOT NULL,       -- raporun ait olduğu gün (haftalıkta: son gün)
-    kind       TEXT NOT NULL,       -- 'day' | 'week'
+    kind       TEXT NOT NULL,       -- 'day' | 'week' | 'month' | 'diary' (günlük yazısı) | 'plan'
     content    TEXT NOT NULL,       -- modelin markdown çıktısı
     model      TEXT,
     created_at TEXT NOT NULL,
@@ -98,6 +98,8 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id
 # Eski veritabanlarına sonradan eklenen sütunlar: (tablo, sütun, tip).
 _ADDED_COLUMNS = [
     ("sessions", "url", "TEXT"),
+    # kullanıcı metni elle düzelttiyse zamanı; yeniden üretimde sorulur
+    ("ai_reports", "edited_at", "TEXT"),
 ]
 
 
@@ -330,6 +332,22 @@ def get_app_totals(date_str: str):
             (f"{date_str}%",),
         )
         return {row[0]: row[1] for row in cur.fetchall()}
+
+
+def get_text_volume(since: str) -> list[tuple]:
+    """`since` gününden bu yana metin yazılan oturumlar, (uygulama, adres,
+    gün) başına toplam karakter: [(app, url, gun, karakter), ...]."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            SELECT app, url, substr(start_ts, 1, 10) AS gun, SUM(LENGTH(text))
+            FROM sessions
+            WHERE start_ts >= ? AND text IS NOT NULL AND text != ''
+            GROUP BY app, url, gun
+            """,
+            (since,),
+        )
+        return cur.fetchall()
 
 
 def search_sessions(
@@ -582,12 +600,15 @@ def set_settings(values: dict):
 # --- yapay zekâ raporları ---
 
 
+_REPORT_COLUMNS = "date, kind, content, model, created_at, edited_at"
+
+
 def get_ai_report(date_str: str, kind: str):
     """Kaydedilmiş bir yapay zekâ raporunu döner; yoksa None."""
     with get_connection() as conn:
         conn.row_factory = sqlcipher.Row
         cur = conn.execute(
-            "SELECT date, kind, content, model, created_at FROM ai_reports WHERE date = ? AND kind = ?",
+            f"SELECT {_REPORT_COLUMNS} FROM ai_reports WHERE date = ? AND kind = ?",
             (date_str, kind),
         )
         row = cur.fetchone()
@@ -595,15 +616,17 @@ def get_ai_report(date_str: str, kind: str):
 
 
 def save_ai_report(date_str: str, kind: str, content: str, model: str, created_at: str):
+    """Yeni üretilen raporu yazar (varsa üzerine); elle düzeltme işareti sıfırlanır."""
     with get_connection() as conn:
         conn.execute(
             """
-            INSERT INTO ai_reports (date, kind, content, model, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO ai_reports (date, kind, content, model, created_at, edited_at)
+            VALUES (?, ?, ?, ?, ?, NULL)
             ON CONFLICT(date, kind) DO UPDATE SET
                 content = excluded.content,
                 model = excluded.model,
-                created_at = excluded.created_at
+                created_at = excluded.created_at,
+                edited_at = NULL
             """,
             (date_str, kind, content, model, created_at),
         )
@@ -615,22 +638,26 @@ def get_ai_reports_between(start: str, end: str, kind: str = "day") -> dict:
     with get_connection() as conn:
         conn.row_factory = sqlcipher.Row
         cur = conn.execute(
-            """
-            SELECT date, kind, content, model, created_at FROM ai_reports
-            WHERE kind = ? AND date BETWEEN ? AND ?
-            """,
+            f"SELECT {_REPORT_COLUMNS} FROM ai_reports WHERE kind = ? AND date BETWEEN ? AND ?",
             (kind, start, end),
         )
         return {row["date"]: dict(row) for row in cur.fetchall()}
 
 
-def update_ai_report_content(date_str: str, kind: str, content: str) -> bool:
-    """Kullanıcının elle düzelttiği özeti kaydeder. Rapor yoksa False döner."""
+def update_ai_report_content(date_str: str, kind: str, content: str, edited_at: str | None = None) -> bool:
+    """Raporun metnini değiştirir. `edited_at` verilirse (kullanıcı elle
+    düzeltti) o da yazılır. Rapor yoksa False döner."""
     with get_connection() as conn:
-        cur = conn.execute(
-            "UPDATE ai_reports SET content = ? WHERE date = ? AND kind = ?",
-            (content, date_str, kind),
-        )
+        if edited_at:
+            cur = conn.execute(
+                "UPDATE ai_reports SET content = ?, edited_at = ? WHERE date = ? AND kind = ?",
+                (content, edited_at, date_str, kind),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE ai_reports SET content = ? WHERE date = ? AND kind = ?",
+                (content, date_str, kind),
+            )
         conn.commit()
         return cur.rowcount > 0
 

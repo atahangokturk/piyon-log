@@ -10,10 +10,19 @@ Windows'ta tamamen yerel çalışan kişisel aktivite günlüğü ve planlayıc�
 Ön plandaki pencereyi, tarayıcı sekmesinin adresini ve (redakte edilmiş)
 klavye metnini oturumlar hâlinde şifreli bir SQLite (SQLCipher)
 veritabanına yazar; panelde gösterir. İsteğe bağlı bir dil modeliyle
-gün/hafta/ay özeti, 7 günlük plan ve sohbet üretir; kullanıcıyı tanıyan
-düzenlenebilir bir hafıza tutar; Piyon Planner'la iki yönlü bağlanır.
-Ürün fikri: geçmişi tutmanın amacı geleceği kurmak (Günlük: Geçmiş |
-Bugün | Gelecek). Arayüz ve kod yorumları **Türkçe**dir; öyle kalmalı.
+gün/hafta/ay özeti, kullanıcının ağzından günlük yazısı, 7 günlük plan ve
+sohbet üretir; kullanıcıyı tanıyan düzenlenebilir bir hafıza tutar; Piyon
+Planner'la iki yönlü bağlanır. Ürün fikri: geçmişi tutmanın amacı geleceği
+kurmak (Günlük: Geçmiş | Bugün | Gelecek). Arayüz ve kod yorumları
+**Türkçe**dir; öyle kalmalı.
+
+**Piyon Planner ile ilişki (karar, 2026-12):** iki ayrı proje, birbiriyle
+konuşur. Planner satılan, çok kullanıcılı bulut ürünüdür ve görevlerin tek
+evidir (kanban, takvim, pomodoro, odak, telefon, bildirim). Log kişisel,
+yerel araçtır: gerçekte ne olduğunun kaydı, günlük, plan ile gerçekleşenin
+karşılaştırması. Log'a kanban / takvim / pomodoro eklenmez; görevler
+Planner'dan okunur ve oraya yazılır. Ham kayıt, klavye metni ve günlük
+Planner'a (buluta) gönderilmez.
 
 ## Çalıştırma
 
@@ -44,14 +53,15 @@ veriye dokunmadan).
 | `crypto_key.py` | DPAPI ile korunan veritabanı anahtarı |
 | `digest.py` | şablon tabanlı markdown rapor + biçimlendirme yardımcıları |
 | `ai_client.py` | modelle konuşma: OpenAI uyumlu `chat()` (araç çağırma, JSON), AI ayarları |
-| `ai_context.py` | modele NE gideceği: gün / hafta / ay / plan bağlamı (gizlilik ayarına uyar) |
-| `ai.py` | özetler (gün/hafta/ay; ay özeti ayın son gününe kaydedilir) ve 7 günlük plan |
+| `ai_context.py` | modele NE gideceği: gün / hafta / ay / plan / günlük yazısı bağlamı (gizlilik ayarına uyar) |
+| `ai.py` | özetler (gün/hafta/ay; ay özeti ayın son gününe kaydedilir), günlük yazısı (`diary`, kullanıcının ağzından) ve 7 günlük plan |
+| `message_sources.py` | günlük yazısına kullanıcının kendi yazdıkları hangi uygulama / siteden katılsın (`ai.message_sources`) |
 | `chat.py` | sohbet: araçlar (gün, aralık, arama, Planner, görev önerisi), oturumlar |
 | `memory.py` | hafıza: kategorili kısa bilgiler; özet/sohbetten öğrenme; `elle` olanlara dokunmaz |
-| `planner.py` | Piyon Planner API'si (görev okuma, görev ekleme, 60 sn önbellek) |
+| `planner.py` | Piyon Planner: tek tıkla bağlanma (tarayıcıda onay, PKCE), görev okuma / ekleme, 60 sn önbellek |
 | `notes.py` | serbest notlar + günlük notları tek, aranabilir liste |
 | `journal.py` | Günlük için bir tarih aralığının gün gün verisi (kayıt + özet + not + görev) |
-| `auto_summary.py` | ayarda açıksa saatte bir eksik gün/hafta/ay özetlerini üreten iş parçacığı |
+| `auto_summary.py` | ayarda açıksa saatte bir eksik gün/hafta/ay özetlerini ve günlük yazılarını üreten iş parçacığı |
 | `api.py` | panelin uç noktaları: `@get` / `@post` ile kayıtlı handler'lar |
 | `ui_server.py` | HTTP sunucusu: Host/Origin kontrolü, statik dosyalar, `api` rotalarına yönlendirme |
 | `config.py` | tüm sabit ayarlar, frozen (.exe) yol çözümü |
@@ -66,23 +76,34 @@ Panel (`web/`, framework'süz düz JS; `index.html`'deki sırayla yüklenir):
 | `markdown.js` | `PiyonMarkdown`: HTML kaçışlı küçük çevirici (görüntüleme) + `plain()` |
 | `editor.js` | `PiyonEditor.create`: Toast UI tabanlı editör, önizlemeyle başlar, otomatik kayıt |
 | `cards.js` | `PiyonCards`: kart tipleri (kayıt, AI özeti, not, görev, öneri, bilgi) |
-| `journal*.js` | Günlük: `journal.js` yönetir, `journal-views.js` Sütunlar/Hafta/Ay çizer, `journal-parts.js` ortak parçalar, `journal-day.js` gün çekmecesi |
+| `journal*.js` | Günlük: `journal.js` yönetir, `journal-views.js` Akış/Hafta/Ay çizer (zaman çizgisi, defter takvimi), `journal-parts.js` ortak parçalar (gün sayfası, kartlar), `journal-day.js` gün çekmecesi |
 | `notes.js`, `chat.js`, `memory.js` | Notlar, Sohbet, Hafıza sayfaları |
-| `settings.js` | Ayarlar: yapay zekâ sağlayıcısı ve Piyon Planner bağlantısı |
+| `settings.js` | Ayarlar: yapay zekâ sağlayıcısı, günlük yazısı kaynakları, Piyon Planner bağlantısı |
 | `vendor/toastui/` | Toast UI Editor 3.2.3 (MIT) paketi; nasıl üretildiği `README.md`'de |
 
 ## Kurallar
 
 - **Kayıt asla silinmez.** Hiçbir kod yolu `sessions` kayıtlarını silmez.
   Kullanıcının kendi oluşturduğu şeyler (serbest not, sohbet, hafıza
-  bilgisi) yalnızca kullanıcının açık isteğiyle silinir.
+  bilgisi) yalnızca kullanıcının açık isteğiyle silinir. Kullanıcının elle
+  düzelttiği yapay zekâ metni (`ai_reports.edited_at` dolu) panelde onay
+  alınmadan yeniden üretilmez; otomatik iş yalnızca eksik olanı yazar.
   Şema değişikliği yalnızca ekleme ile yapılır: yeni sütun ->
   `db._ADDED_COLUMNS`, yeni tablo -> `SCHEMA` içinde `CREATE TABLE IF NOT EXISTS`.
 - **Ağ yok, iki istisna:** `ai_client.chat` (yapay zekâ) ve `planner._request`
   (Piyon Planner). İkisi de yalnızca kullanıcı panelden ayarladığında
   çalışır. Klavye metni ve notlar modele varsayılan olarak gitmez
-  (`ai.include_text`). Otomatik özet varsayılan kapalı; hafıza öğrenme
+  (`ai.include_text`). Günlük yazısı include_text'e bakmaz; yalnızca
+  kullanıcının Ayarlar'da seçtiği kaynakların metnini gönderir
+  (`ai.message_sources`, varsayılan boş; bkz. `message_sources.py`).
+  Otomatik özet ve otomatik günlük yazısı varsayılan kapalı; hafıza öğrenme
   (`ai.auto_memory`) açık ama yapay zekâ ayarlı değilse hiçbir şey yapmaz.
+- **Planner bağlantısı kullanıcıya özeldir.** Log, Planner'ın paylaşılan
+  `x-api-key`'ini bilmez ve kullanmaz; piyon-api'nin `/app/*` uçlarına
+  kullanıcının onayıyla alınmış kendi anahtarıyla (`planner.token`) gider.
+  Anahtar yalnızca onu veren API adresine gönderilir (adres değişirse
+  silinir), panele hiç gönderilmez. Bağlanma: `planner.start_connect` ->
+  Planner'da "İzin ver" -> `/api/planner/callback` -> `planner.finish_connect`.
   Panelde dışarıdan yüklenen hiçbir şey yoktur (CDN yok; editör
   `web/vendor`'da, kullanım istatistiği paketin içinde kapalı).
 - **Bağlantı havuzu:** `db.get_connection()` bağlantıyı kapatmaz, havuza
@@ -120,6 +141,10 @@ Sürüm numarası iki yerde: `config.APP_VERSION` ve `PiyonLogSetup.iss`
 (`MyAppVersion`). Yayın: `pyinstaller PiyonLog.spec` -> Inno Setup ile
 `installer/PiyonLogSetup.exe` -> GitHub Releases'e yükle (exe repoya girmez).
 
+Kurulu sürüm çalışırken yenisi kurulamaz (dosyalar kilitli). 1.4'ten itibaren
+çalışan kopya `POST /api/app/quit` ile düzgünce kapatılır (açık oturum
+yazılır); daha eskisi tepsiden "Çık" ile kapatılmalıdır.
+
 ## Geçmiş (özet)
 
 - 1.0–1.1: toplayıcı, şifreli DB, kart tabanlı panel, proje kuralları,
@@ -135,3 +160,8 @@ Sürüm numarası iki yerde: `config.APP_VERSION` ve `PiyonLogSetup.iss`
   Toast UI editörü), Sohbet (araç çağıran asistan), Hafıza (kendisi öğrenir,
   kullanıcı düzenler). Yapay zekâ ayarları Ayarlar sayfasına taşındı.
   Veritabanı bağlantı havuzu (panel istekleri ~10 kat hızlandı).
+- 1.4: Günlük yazısı (kullanıcının ağzından; seçilen uygulama / sitelerde
+  yazdıklarından, `message_sources.py`), elle düzeltilen metin korunur.
+  Günlük pano görünümünden defter görünümüne: Akış zaman çizgisi, kâğıt
+  sayfası, çizgili ay takvimi. Piyon Planner'a tek tıkla bağlanma
+  (kullanıcıya özel anahtar; Planner'da "Bağlı uygulamalar").

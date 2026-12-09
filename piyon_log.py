@@ -102,12 +102,12 @@ class DesktopApp:
             hidden=self._start_hidden,
         )
         self._window.events.closing += self._on_closing
-        ui_server.set_show_window_handler(self.show)
+        ui_server.set_desktop_handlers(show=self.show, quit=self.quit)
         self._tray.start()
         try:
             webview.start()
         finally:
-            ui_server.set_show_window_handler(None)
+            ui_server.set_desktop_handlers()
             self._tray.stop()
 
     def show(self):

@@ -1,6 +1,7 @@
-// Piyon Log - gün çekmecesi: bir günün tamamı sağdan açılan panelde.
-// Kayıt, yapay zekâ özeti (düzenle / yeniden oluştur), not editörü ve o
-// güne tarihli Piyon Planner görevleri (+ yeni görev ekleme). ‹ › ile
+// Piyon Log - gün çekmecesi: bir günün sayfası sağdan açılan panelde.
+// Sayfa başı (tarih + kayıt), günlük yazısı ve yapay zekâ özeti (düzenle /
+// yeniden oluştur), not editörü ve o güne tarihli Piyon Planner görevleri
+// (+ yeni görev ekleme). ‹ › ile
 // günler arasında gezilir, Esc ya da dışarı tıklamak kapatır. Kapanınca,
 // bir şey değiştiyse açan tarafın onClose'u çağrılır (görünüm yenilensin).
 
@@ -8,7 +9,7 @@ const PiyonDay = (() => {
   const { el } = PiyonCards;
   const D = PiyonDates;
 
-  const st = { date: null, changed: false, onClose: null, aiConfigured: true, editors: [], token: 0 };
+  const st = { date: null, changed: false, onClose: null, aiConfigured: true, diarySources: 0, editors: [], token: 0 };
   let ui = null;
 
   function build() {
@@ -20,13 +21,10 @@ const PiyonDay = (() => {
     const next = el("button", "date-nav-btn", "›");
     prev.title = "Önceki gün";
     next.title = "Sonraki gün";
-    const titles = el("div", "drawer-titles");
     const title = el("div", "drawer-title");
-    const sub = el("div", "drawer-sub");
-    titles.append(title, sub);
     const close = el("button", "date-nav-btn drawer-close", "✕");
     close.title = "Kapat (Esc)";
-    head.append(prev, titles, next, close);
+    head.append(prev, title, next, close);
     const body = el("div", "drawer-body");
     panel.append(head, body);
     backdrop.hidden = true;
@@ -40,7 +38,7 @@ const PiyonDay = (() => {
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !panel.hidden) closeDrawer();
     });
-    return { backdrop, panel, title, sub, body };
+    return { backdrop, panel, title, body };
   }
 
   function releaseEditors() {
@@ -52,6 +50,7 @@ const PiyonDay = (() => {
     return {
       today: data.today,
       aiConfigured: st.aiConfigured,
+      diarySources: st.diarySources,
       plannerConnected: data.planner.connected && !data.planner.error,
       plannerError: data.planner.error,
       reload: () => {
@@ -88,11 +87,13 @@ const PiyonDay = (() => {
     if (token !== st.token) return;
     const day = data.days[0];
     releaseEditors();
-    ui.title.textContent = D.dayTitle(day.date, data.today);
-    ui.sub.textContent = day.is_future ? "gelecek gün — plan ve görevler" : PiyonCards.statsText(day);
+    const relative = D.relativeDay(day.date, data.today);
+    ui.title.textContent = relative.charAt(0).toLocaleUpperCase("tr-TR") + relative.slice(1);
     const scroll = ui.body.scrollTop;
     ui.body.innerHTML = "";
-    PiyonJournalParts.fullDay(ui.body, day, context(data));
+    const sheet = el("article", "jr-page jr-page-drawer");
+    PiyonJournalParts.fullDay(sheet, day, context(data));
+    ui.body.appendChild(sheet);
     ui.body.scrollTop = scroll;
   }
 
@@ -114,12 +115,13 @@ const PiyonDay = (() => {
   return {
     /**
      * @param {string} date
-     * @param {{onClose?: () => void, aiConfigured?: boolean}} opts
+     * @param {{onClose?: () => void, aiConfigured?: boolean, diarySources?: number}} opts
      */
     open(date, opts = {}) {
       if (!ui) ui = build();
       st.onClose = opts.onClose || null;
       st.aiConfigured = opts.aiConfigured !== false;
+      st.diarySources = opts.diarySources || 0;
       st.changed = false;
       ui.panel.hidden = false;
       ui.backdrop.hidden = false;
