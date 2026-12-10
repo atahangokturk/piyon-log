@@ -857,6 +857,17 @@ def delete_memory_fact(fact_id: int):
         conn.commit()
 
 
+def replace_memory_facts(remove_ids: list, items: list, source: str, now: str):
+    """Hafıza toparlama: verilen maddeleri silip yenilerini ekler; ya hepsi ya hiçbiri."""
+    with get_connection() as conn:
+        conn.executemany("DELETE FROM memory_facts WHERE id = ?", [(i,) for i in remove_ids])
+        conn.executemany(
+            "INSERT INTO memory_facts (category, content, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            [(item["category"], item["content"], source, now, now) for item in items],
+        )
+        conn.commit()
+
+
 # --- sohbet ---
 
 
@@ -930,3 +941,70 @@ def get_chat_message(message_id: int):
             "SELECT id, session_id, role, content, extra, created_at FROM chat_messages WHERE id = ?", (message_id,)
         ).fetchone()
         return dict(row) if row else None
+
+
+# --- yedek (bkz. backup.py) ---
+#
+# Yedek, veritabanının parolayla şifrelenmiş tam bir kopyasıdır (SQLCipher
+# sqlcipher_export). Parola SQL'e gömülmez, ATTACH ... KEY ? ile bağlanır.
+
+
+def _quiet_connection():
+    """Yedek açmak için boş bir bellek bağlantısı; yanlış parolada SQLCipher'ın konsola
+    yazdığı hata günlüğü kapalı (hata yine Python'a gelir)."""
+    conn = sqlcipher.connect(":memory:")
+    try:
+        conn.execute("PRAGMA cipher_log_level = NONE")
+    except sqlcipher.Error:
+        pass  # eski SQLCipher: günlük açık kalır, zararsız
+    return conn
+
+
+def export_encrypted(path: str, password: str):
+    """Veritabanının tamamını `password` ile şifreli yeni bir dosyaya yazar."""
+    with get_connection() as conn:
+        conn.execute("ATTACH DATABASE ? AS yedek KEY ?", (path, password))
+        try:
+            conn.execute("SELECT sqlcipher_export('yedek')")
+        finally:
+            conn.execute("DETACH DATABASE yedek")
+
+
+def read_backup_stats(path: str, password: str) -> dict:
+    """Şifreli bir veritabanı dosyasını açıp özetini döner (yedeği doğrulamak için).
+    Parola yanlışsa ya da dosya bir Piyon Log veritabanı değilse ValueError."""
+    conn = _quiet_connection()
+    try:
+        # yanlış parolada hata, SQLCipher sürümüne göre ATTACH'ta ya da ilk okumada gelir
+        conn.execute("ATTACH DATABASE ? AS yedek KEY ?", (path, password))
+        count, first, last = conn.execute("SELECT COUNT(*), MIN(start_ts), MAX(start_ts) FROM yedek.sessions").fetchone()
+        return {"sessions": count, "first": (first or "")[:10] or None, "last": (last or "")[:10] or None}
+    except sqlcipher.DatabaseError:
+        raise ValueError("Parola yanlış ya da dosya bir Piyon Log yedeği değil.") from None
+    finally:
+        conn.close()
+
+
+def import_backup(backup_path: str, password: str, target_path: str, keep_prefixes: tuple = ()):
+    """Parolalı yedeği bu bilgisayarın anahtarıyla şifreli yeni bir dosyaya açar (geri
+    yüklemeye hazırlık). keep_prefixes: şimdiki veritabanından aynen taşınacak ayarlar
+    (ör. bu bilgisayarın yedekleme ve Google bağlantısı)."""
+    keep = {}
+    for prefix in keep_prefixes:
+        keep.update(get_settings(prefix))
+    conn = _quiet_connection()
+    try:
+        conn.execute("ATTACH DATABASE ? AS yedek KEY ?", (backup_path, password))
+        conn.execute("ATTACH DATABASE ? AS yeni KEY ?", (target_path, crypto_key.get_or_create_key()))
+        conn.execute("SELECT sqlcipher_export('yeni', 'yedek')")
+        for prefix in keep_prefixes:
+            conn.execute("DELETE FROM yeni.settings WHERE key LIKE ?", (f"{prefix}%",))
+        conn.executemany("INSERT INTO yeni.settings (key, value) VALUES (?, ?)", list(keep.items()))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def machine_key() -> str:
+    """Bu bilgisayardaki veritabanı anahtarı (geri yüklenen dosyayı doğrulamak için)."""
+    return crypto_key.get_or_create_key()

@@ -114,7 +114,7 @@ const PiyonJournalParts = (() => {
   function taskGroup(title, tasks, ctx, { showDate = false, className = "" } = {}) {
     const box = el("div", `jr-tasks ${className}`);
     if (title) box.appendChild(el("div", "jr-sub", `${title} (${tasks.length})`));
-    for (const t of tasks) box.appendChild(PiyonCards.task(t, { today: ctx.today, showDate }));
+    for (const t of tasks) box.appendChild(PiyonCards.task(t, { today: ctx.today, showDate, onChanged: ctx.reload }));
     return box;
   }
 
@@ -157,8 +157,173 @@ const PiyonJournalParts = (() => {
       return box;
     }
     if (!day.tasks.length) box.appendChild(el("div", "jr-faint", "Bu güne tarihli görev yok."));
-    for (const t of day.tasks) box.appendChild(PiyonCards.task(t, { today: ctx.today }));
+    for (const t of day.tasks) box.appendChild(PiyonCards.task(t, { today: ctx.today, onChanged: ctx.reload }));
     box.appendChild(taskAdder(day.date, ctx));
+    return box;
+  }
+
+  // --- Planner'dan: odak, alışkanlıklar, para (tam izinli bağlantıda) ---
+
+  /** Günlük ve gün çekmecesi bağlamlarının ortak Planner alanları. */
+  function plannerContext(planner) {
+    return {
+      plannerConnected: planner.connected && !planner.error,
+      plannerError: planner.error,
+      plannerFull: !!planner.full_access,
+      plannerNeedsReconnect: !!planner.needs_reconnect,
+      plannerExtrasError: planner.extras_error || null,
+    };
+  }
+
+  function minutesText(minutes) {
+    const m = Math.round(minutes || 0);
+    if (m < 60) return `${m} dk`;
+    return m % 60 ? `${Math.floor(m / 60)} sa ${m % 60} dk` : `${m / 60} sa`;
+  }
+
+  function moneyText(amount, currency) {
+    try {
+      return new Intl.NumberFormat("tr-TR", { style: "currency", currency: currency || "TRY" }).format(amount);
+    } catch (e) {
+      return `${amount.toLocaleString("tr-TR")} ${currency || ""}`.trim();
+    }
+  }
+
+  /** Zaman çizgisindeki kısa satır: "🍅 50 dk · ✓ 2/4 alışkanlık · −250 ₺". */
+  function lifeSummary(day) {
+    const parts = [];
+    if (day.focus && day.focus.minutes) parts.push(`🍅 ${minutesText(day.focus.minutes)}`);
+    if (day.habits && day.habits.length) {
+      parts.push(`✓ ${day.habits.filter((h) => h.done).length}/${day.habits.length} alışkanlık`);
+    }
+    if (day.money) {
+      if (day.money.expense) parts.push(`−${moneyText(day.money.expense, day.money.currency)}`);
+      if (day.money.income) parts.push(`+${moneyText(day.money.income, day.money.currency)}`);
+    }
+    return parts.join(" · ");
+  }
+
+  function focusPart(day) {
+    if (!day.focus || !day.focus.sessions) return el("div", "jr-faint", "🍅 Bu gün Planner'da pomodoro yok.");
+    const f = day.focus;
+    const names = [...new Set((f.task_sessions || []).map((s) => s.taskName).filter(Boolean))];
+    const line = el("div", "jr-life-line");
+    line.append(
+      el("span", "jr-life-mark", "🍅"),
+      el("span", "", `${f.completed_sessions} pomodoro · ${minutesText(f.minutes)}${names.length ? ` — ${names.join(", ")}` : ""}`)
+    );
+    return line;
+  }
+
+  function habitsPart(day, ctx) {
+    const list = el("div", "jr-habits");
+    for (const h of day.habits) {
+      const item = el("button", `jr-habit${h.done ? " jr-habit-done" : ""}`);
+      item.type = "button";
+      item.title = h.done ? "İşareti kaldır" : "Yapıldı olarak işaretle";
+      if (h.color) item.style.setProperty("--habit", h.color);
+      const progress = h.target > 1 ? ` ${h.value}/${h.target}${h.unit ? ` ${h.unit}` : ""}` : "";
+      item.append(el("span", "jr-habit-box", h.done ? "✓" : ""), el("span", "", `${h.name}${progress}`));
+      item.addEventListener("click", async () => {
+        item.disabled = true;
+        try {
+          await PiyonApi.logPlannerHabit(h.id, day.date, !h.done);
+          ctx.reload();
+        } catch (e) {
+          PiyonCards.toast(e.message);
+          item.disabled = false;
+        }
+      });
+      list.appendChild(item);
+    }
+    return list;
+  }
+
+  function moneyPart(day, ctx) {
+    const box = el("div", "jr-money");
+    const money = day.money;
+    for (const tx of (money && money.items) || []) {
+      const row = el("div", `jr-money-row jr-money-${tx.type}`);
+      const sign = tx.type === "income" ? "+" : "−";
+      row.append(
+        el("span", "jr-money-amount", `${sign}${moneyText(tx.amount, money.currency)}`),
+        el("span", "jr-money-desc", [tx.categoryLabel, tx.description].filter(Boolean).join(" — "))
+      );
+      const del = el("button", "jr-money-del", "✕");
+      del.type = "button";
+      del.title = "İşlemi sil";
+      del.addEventListener("click", async () => {
+        if (!confirm("Bu işlem Piyon Planner'dan da silinsin mi?")) return;
+        try {
+          await PiyonApi.deletePlannerMoney(tx.id);
+          ctx.reload();
+        } catch (e) {
+          PiyonCards.toast(e.message);
+        }
+      });
+      row.appendChild(del);
+      box.appendChild(row);
+    }
+
+    // hızlı ekleme: gider / gelir, tutar, açıklama
+    const form = el("form", "jr-adder jr-money-form");
+    const type = el("select", "te-select");
+    [["expense", "Gider"], ["income", "Gelir"]].forEach(([v, label]) => {
+      const o = el("option", "", label);
+      o.value = v;
+      type.appendChild(o);
+    });
+    const amount = el("input", "ai-input jr-money-input");
+    amount.type = "number";
+    amount.min = "0";
+    amount.step = "0.01";
+    amount.placeholder = "Tutar";
+    const desc = el("input", "ai-input");
+    desc.placeholder = "Açıklama (isteğe bağlı)";
+    desc.maxLength = 300;
+    const btn = el("button", "pill-btn", "Ekle");
+    btn.type = "submit";
+    const error = el("div", "pc-error");
+    error.hidden = true;
+    form.append(type, amount, desc, btn, error);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!(Number(amount.value) > 0)) {
+        amount.focus();
+        return;
+      }
+      const ok = await PiyonCards.runWith(
+        btn,
+        "…",
+        () => PiyonApi.addPlannerMoney({ type: type.value, amount: Number(amount.value), date: day.date, description: desc.value }),
+        error
+      );
+      if (ok) ctx.reload();
+    });
+    box.appendChild(form);
+    return box;
+  }
+
+  function dayLife(day, ctx) {
+    if (!ctx.plannerConnected) return null;
+    if (!ctx.plannerFull) {
+      if (!ctx.plannerNeedsReconnect || day.is_future) return null;
+      return PiyonCards.hint(
+        "Planner'daki odak, alışkanlık ve para kayıtların da burada görünsün; görevleri buradan düzenleyebilesin diye Planner'a yeni izinlerle bağlan.",
+        "Ayarlar →",
+        ctx.goSettings
+      );
+    }
+    if (day.is_future) return null;
+    const box = el("div", "jr-life");
+    box.appendChild(el("div", "jr-sub", "◷ Planner'dan: odak, alışkanlık, para"));
+    if (ctx.plannerExtrasError) {
+      box.appendChild(el("div", "pc-error", ctx.plannerExtrasError));
+      return box;
+    }
+    box.appendChild(focusPart(day));
+    if (day.habits && day.habits.length) box.appendChild(habitsPart(day, ctx));
+    box.appendChild(moneyPart(day, ctx));
     return box;
   }
 
@@ -194,7 +359,7 @@ const PiyonJournalParts = (() => {
   /** Bir günün tamamı: sayfa başı, günlük yazısı, özet, not, görevler. */
   function fullDay(container, day, ctx) {
     container.appendChild(pageHead(day, ctx));
-    for (const part of [diaryCard(day, ctx), daySummaryCard(day, ctx), noteEditorCard(day, ctx), dayTasks(day, ctx)]) {
+    for (const part of [diaryCard(day, ctx), daySummaryCard(day, ctx), noteEditorCard(day, ctx), dayTasks(day, ctx), dayLife(day, ctx)]) {
       if (part) container.appendChild(part);
     }
   }
@@ -227,7 +392,7 @@ const PiyonJournalParts = (() => {
     (data.tasks || []).forEach((item, index) => {
       c.body.appendChild(
         PiyonCards.proposal(item, {
-          onAdd: ctx.plannerConnected
+          onApply: ctx.plannerConnected
             ? async () => {
                 await PiyonApi.addPlanTask(start, index);
                 ctx.reload();
@@ -244,6 +409,6 @@ const PiyonJournalParts = (() => {
 
   return {
     generate, summaryCard, diaryCard, daySummaryCard, dayTrace, noteLabel, noteEditorCard,
-    taskGroup, taskAdder, plannerHint, projectChip, pageHead, fullDay, planSection,
+    taskGroup, taskAdder, plannerHint, plannerContext, lifeSummary, projectChip, pageHead, fullDay, planSection,
   };
 })();

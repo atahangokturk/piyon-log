@@ -217,6 +217,8 @@ const PiyonSettings = (() => {
     board: $("pl-board"),
     test: $("pl-test"),
     disconnect: $("pl-disconnect"),
+    upgrade: $("pl-upgrade"),
+    reconnect: $("pl-reconnect"),
     feedback: $("pl-feedback"),
     webUrl: $("pl-web-url"),
     apiUrl: $("pl-url"),
@@ -240,6 +242,7 @@ const PiyonSettings = (() => {
     pl.on.hidden = !cfg.configured;
     pl.webUrl.value = cfg.web_url || "";
     pl.apiUrl.value = cfg.api_url || "";
+    pl.upgrade.hidden = !cfg.needs_reconnect;
     if (!cfg.configured) return;
     stopWaiting();
     pl.account.textContent = cfg.email || "bağlı";
@@ -286,7 +289,7 @@ const PiyonSettings = (() => {
     }, CONNECT_POLL_MS);
   }
 
-  pl.connect.addEventListener("click", async () => {
+  async function startConnect() {
     feedback(pl.feedback, "", true);
     pl.connect.disabled = true;
     try {
@@ -297,6 +300,19 @@ const PiyonSettings = (() => {
     }
     feedback(pl.wait, "Tarayıcında Piyon Planner açıldı. Orada \"İzin ver\"e bas; bağlantı kurulunca burası kendiliğinden güncellenir…", true);
     waitForConnection();
+  }
+
+  pl.connect.addEventListener("click", startConnect);
+
+  // Eski ("basic") bağlantı: önce kes, sonra yeni izinlerle bağlan
+  pl.reconnect.addEventListener("click", async () => {
+    try {
+      await fillPlanner(await PiyonApi.disconnectPlanner());
+    } catch (e) {
+      feedback(pl.feedback, e.message, false);
+      return;
+    }
+    startConnect();
   });
 
   pl.board.addEventListener("change", async () => {

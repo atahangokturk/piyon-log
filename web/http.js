@@ -76,6 +76,12 @@ const PiyonApi = (() => {
     plannerOverview: () => get("/api/planner/overview"),
     addPlannerTask: (title, dueDate, description = "") =>
       post("/api/planner/task", { title, due_date: dueDate, description }).then((d) => d.task),
+    plannerTask: (id) => get(`/api/planner/task?id=${encodeURIComponent(id)}`),
+    updatePlannerTask: (id, fields) => post("/api/planner/task/update", { id, fields }).then((d) => d.task),
+    deletePlannerTask: (id) => post("/api/planner/task/delete", { id }),
+    logPlannerHabit: (habitId, date, done) => post("/api/planner/habit", { habit_id: habitId, date, done }),
+    addPlannerMoney: (body) => post("/api/planner/money", body).then((d) => d.transaction),
+    deletePlannerMoney: (id) => post("/api/planner/money/delete", { id }),
 
     // notlar
     notes: (q) => get("/api/notes", q ? { q } : null).then((d) => d.notes),
@@ -89,6 +95,7 @@ const PiyonApi = (() => {
     addMemory: (category, content) => post("/api/memory/add", { category, content }),
     updateMemory: (id, category, content) => post("/api/memory/update", { id, category, content }),
     deleteMemory: (id) => post("/api/memory/delete", { id }),
+    tidyMemory: () => post("/api/memory/tidy", {}),
 
     // sohbet
     chatSessions: () => get("/api/chat/sessions").then((d) => d.sessions),
@@ -96,5 +103,18 @@ const PiyonApi = (() => {
     chatSend: (sessionId, text) => post("/api/chat/send", { session_id: sessionId, text }),
     chatDelete: (sessionId) => post("/api/chat/delete", { session_id: sessionId }),
     chatProposal: (messageId, index) => post("/api/chat/proposal", { message_id: messageId, index }),
+
+    // yedekleme ve Google Drive
+    backupStatus: () => get("/api/backup"),
+    setBackupPassword: (password) => post("/api/backup/password", { password }),
+    setBackupOptions: (options) => post("/api/backup/options", options),
+    runBackup: () => post("/api/backup/run"),
+    driveBackups: () => get("/api/backup/drive").then((d) => d.files),
+    restoreBackup: (body) => post("/api/backup/restore", body),
+    cancelRestore: () => post("/api/backup/restore/cancel"),
+    saveGoogleClient: (clientId, clientSecret) => post("/api/google/client", { client_id: clientId, client_secret: clientSecret }),
+    connectGoogle: () => post("/api/google/connect"),
+    disconnectGoogle: () => post("/api/google/disconnect"),
+    restartApp: () => post("/api/app/restart"),
   };
 })();

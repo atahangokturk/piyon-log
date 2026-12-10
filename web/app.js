@@ -1068,6 +1068,7 @@ function renderBaseView() {
   } else if (state.page === "settings") {
     loadSettingsInfo();
     PiyonSettings.load();
+    PiyonBackup.load();
   } else if (PAGE_MODULES[state.page]) {
     PAGE_MODULES[state.page]().load();
   }

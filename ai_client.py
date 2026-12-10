@@ -232,7 +232,8 @@ def chat(
 
     # Düşünen modeller (deepseek-r1, qwen3...) iç düşünceyi <think> ile verir.
     content = _THINK_RE.sub("", message.get("content") or "").strip()
-    return {"content": content, "tool_calls": message.get("tool_calls") or []}
+    # reasoning_content: DeepSeek gibi düşünen modeller araç turunda bunu geri ister (bkz. chat.py).
+    return {"content": content, "tool_calls": message.get("tool_calls") or [], "reasoning_content": message.get("reasoning_content")}
 
 
 def complete(system: str, user: str, *, cfg: AiConfig | None = None, temperature: float = 0.4) -> str:

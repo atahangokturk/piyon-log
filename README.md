@@ -1,32 +1,69 @@
 # Piyon Log
 
-Tek bir Windows makinesinde **tamamen lokal (offline)** çalışan kişisel aktivite
-günlüğü aracı. Gün içinde bilgisayarda ne yaptığınızı sessizce kaydeder, akşam
-okunabilir bir markdown rapor sunar. Bir "ikinci beyin" / quantified-self
-aracıdır — ActivityWatch, ManicTime, RescueTime mantığında ama tamamen
-kişisel ve kapalı devre.
-
-**Temel ilke:** Tüm kayıt ve işleme bu makinede kalır. İki istisna da
-yalnızca sizin açıkça ayarlamanızla devreye girer: **yapay zekâ** (özet,
-plan, sohbet — yerel Ollama seçerseniz yine hiçbir şey dışarı çıkmaz) ve
-**Piyon Planner** bağlantısı (görevleriniz). Bkz. "Yapay zekâ" ve
-"Piyon Planner".
+Windows'ta **tamamen yerel** çalışan kişisel aktivite günlüğü ve planlayıcı.
+Gün içinde bilgisayarda ne yaptığınızı sessizce kaydeder (ön plandaki
+pencere, tarayıcı sekmesinin adresi, sansürlenmiş klavye metni), bunu
+şifreli bir veritabanında tutar ve okunur bir güne çevirir: özet, sizin
+ağzınızdan günlük yazısı, önümüzdeki günlerin planı. ActivityWatch,
+ManicTime, RescueTime mantığında ama kişisel ve kapalı devre.
 
 Kaydı tutmanın amacı geleceği kurmaktır: Piyon Log geçmişi özetler, sizi
 tanır (hafıza), bugünü gösterir ve önümüzdeki günleri planlamanıza yardım
 eder.
 
+## Neler yapar?
+
+- **Bugün:** günün süresi, odak ve derin çalışma, bağlam değişimi, gün
+  şeridi ve oturum oturum akış; canlı "şu an" kartı.
+- **Günlük (geçmiş · bugün · gelecek):** defter gibi okunan zaman çizgisi
+  (Akış / Hafta / Ay). Her günde kayıt, yapay zekâ özeti, ❦ sizin
+  ağzınızdan **günlük yazısı**, not, Planner görevleri, o günün odak süresi,
+  alışkanlıkları ve gelir-giderleri. Gelecek günlerde 7 günlük plan.
+- **Sohbet:** kendi verinizle konuşun ("bu hafta zamanım nereye gitti?",
+  "Nomad Box hakkında ne not almıştım?"). Sizi tanır; kayıtlara, notlara
+  ve Planner'a kendisi bakar; söylediklerinizi hafızaya yazar. Planner'da
+  yapılacak işleri tek tıkla uygulanan öneriler olarak getirir.
+- **Hafıza:** Piyon Log'un sizi tanımak için tuttuğu kısa bilgiler; kendisi
+  öğrenir, siz görür, düzeltir, silersiniz, istediğinizde toparlatırsınız.
+- **Notlar:** serbest notlar ve gün notları tek, aranabilir listede;
+  takvimden bir gün seçip o güne yazma; gelişmiş editör.
+- **Piyon Planner ile iki yönlü bağlantı:** görevleri görme, ekleme,
+  düzenleme (görsel editörle açıklama), tamamlama, silme; odak (pomodoro),
+  alışkanlık ve finans kayıtları.
+- **Yedekleme:** parolanızla şifrelenen yedek, günde bir kendiliğinden;
+  isterseniz Google Drive'a da (Drive programı gerekmez). Başka bir
+  bilgisayara geri yüklenebilir.
+- **Analitik ve Projeler:** 365 günlük ısı haritası, uygulama ve proje
+  toplamları; pencere başlığından proje eşleştirme kuralları.
+
+**Temel ilke:** Tüm kayıt ve işleme bu bilgisayarda kalır. Dışarıya istek
+yalnızca sizin açıkça ayarladığınız üç yere gider: **yapay zekâ** (özet,
+günlük yazısı, plan, sohbet; yerel Ollama seçerseniz yine hiçbir şey
+dışarı çıkmaz), **Piyon Planner** ve **Google Drive** (yalnızca parolayla
+şifrelenmiş yedek dosyası). Bkz. "Yapay zekâ", "Piyon Planner",
+"Yedekleme".
+
 ## Kurulum
+
+**Hazır kurulum (önerilen):** [Releases](https://github.com/atahangokturk/piyon-log/releases)
+sayfasından son `PiyonLogSetup.exe`'yi indirip çalıştırın. Python
+gerekmez. Kurulumda "Bilgisayar açılınca otomatik başlat" seçilirse Piyon
+Log oturum açılışında saatin yanındaki simgesiyle sessizce başlar. Güncellerken Piyon Log açıksa önce simgesine sağ tıklayıp
+**Çıkış** deyin, sonra yeni kurulumu çalıştırın; verileriniz korunur.
+
+**Kaynaktan çalıştırma (geliştiriciler için):** Python 3.11+ gerekir.
 
 ```powershell
 python -m pip install -r requirements.txt
+python piyon_log.py
 ```
-
-Python 3.11+ gereklidir.
 
 ## Kullanım
 
-### 1. Uygulamayı başlatma
+(Kurulum dosyasıyla kurduysanız bu adımlar gerekmez; aşağıdaki "Panel" ve
+sonraki bölümlerden devam edin.)
+
+### 1. Uygulamayı başlatma (kaynaktan)
 
 ```powershell
 python piyon_log.py
@@ -63,63 +100,28 @@ python digest.py 2026-08-28  # belirli bir günün raporu
 
 Rapor hem terminale yazdırılır hem de `reports/GÜN.md` olarak kaydedilir.
 
-### 3. Canlı panel (web arayüzü)
+### 3. Panel
 
-Sunucu logu tarzında ama temiz, minimal ve **kart tabanlı** bir panel;
-`python piyon_log.py` ile birlikte otomatik açılır (bağımsız çalıştırmak
-isterseniz `python ui_server.py`).
+Panel, `python piyon_log.py` (ya da kurulu `PiyonLog.exe`) ile birlikte
+kendi penceresinde açılır; tarayıcıdan da `http://127.0.0.1:8420`
+adresinden ulaşılır. Ek bir bağımlılık gerektirmez, veri dışarı çıkmaz.
+Soldaki menüde sayfalar:
 
-Panel üstte günün özet kartlarını (toplam süre, oturum sayısı, en çok
-zaman ayrılan proje/uygulama) gösterir. Altta ise her oturum ayrı bir
-kart olarak akar: saat, uygulama rozeti, proje etiketi, süre — ve varsa
-**o oturumda yazdığınız metin de kartın içinde görünür** (parola
-yöneticileri ve dışlanan pencereler hariç, bkz. "Nasıl çalışır?"). Kartlar
-her ~2.5 saniyede bir güncellenir. Ek bir bağımlılık gerektirmez (yalnızca
-Python standart kütüphanesi), veri dışarı çıkmaz.
+| sayfa | ne var |
+|---|---|
+| **Bugün** | toplam süre, odak süresi, derin çalışma, bağlam değişimi, odak skoru (önceki günlere göre trendle); gün şeridi; oturumlar akışı (yazdığınız metin ve sekme adresi kartın içinde). ‹ › ile geçmiş günler; günün raporu **.md** ya da **PDF** olarak alınır. |
+| **Günlük** | geçmiş · bugün · gelecek defteri (aşağıda "Günlük") |
+| **Notlar** | serbest notlar, gün notları, takvim (aşağıda "Notlar") |
+| **Sohbet** | yapay zekâyla kendi verin üzerine konuşma (aşağıda "Sohbet") |
+| **Hafıza** | Piyon Log'un seni nasıl tanıdığı (aşağıda "Hafıza") |
+| **Analitik** | 365 günlük ısı haritası, uygulama toplamları |
+| **Projeler** | "anahtar kelime → proje" kuralları, proje toplamları, geriye dönük sınıflandırma |
+| **Ayarlar** | yapay zekâ, günlük yazısı kaynakları, Piyon Planner, yedekleme, tema, veri klasörü |
 
-"AKIŞ" başlığının yanındaki **‹ ›** okları ile geçmiş günlere gidip
-gelebilirsiniz; geleceğe gidilemez. "Bugün"ü izlerken gece yarısı geçilirse
-panel kendini otomatik olarak yeni güne günceller (panel açık unutulsa
-bile).
-
-Proje dağılımı bir **çubuk grafik** ile de gösterilir, üstte bir de
-**odak skoru** kartı vardır (`config.FOCUS_MIN_SESSION_S`'den — varsayılan
-3 dakika — uzun süren kesintisiz oturumların toplam süreye oranı). "AKIŞ"
-satırındaki **".md indir"** butonu o günün raporunu markdown dosyası
-olarak indirir; **"PDF"** butonu ise yazdırmaya hazır, temiz bir belge
-açar — tarayıcının "Yazıcı" menüsünden "PDF olarak kaydet" seçeneğiyle PDF
-alabilirsiniz (ek bir kütüphane kurulmaz, Windows'un kendi PDF yazıcısı
-kullanılır).
-
-Üst çubuktaki arama kutusuyla **tüm geçmiş günlerde** başlık/metin
-içinde tam metin arama yapabilirsiniz. Her kartın proje etiketine
-tıklayarak (veya etiket yoksa "+ proje" yazısına) o oturumun projesini
-elle değiştirebilirsiniz — otomatik eşleşme yanlış olduğunda düzeltmek
-içindir.
-
-**"AKIŞ" / "PROJELER" / "UYGULAMALAR" sekmeleri:** Projeler ve Uygulamalar
-sekmeleri, her projeye/uygulamaya şimdiye kadar ayrılan toplam süreyi,
-oturum sayısını ve ilk/son görülme tarihini gösterir. Birine tıklayınca
-**tüm zamanlardaki** kayıtları listeler.
-
-**Proje yönetimi:** "Projeler" sekmesinde, üstte bir "anahtar kelime →
-proje adı" ekleme formu ve mevcut kuralların listesi (her birinin yanında
-silme (✕) düğmesi) bulunur. Artık projeler kod düzenlemeden, doğrudan
-panelden eklenip çıkarılabilir; kurallar veritabanında tutulur
-(`project_keywords` tablosu).
-
-Sayfanın üstünde, son 30 günün toplam sürelerini gösteren küçük bir
-**ısı haritası** (koyu → daha yoğun gün) da vardır.
-
-**Nasıl açılır?** İki yol var:
-
-- **Tarayıcıda adres olarak:** sunucu `http://127.0.0.1:8420` adresinde
-  çalışır, herhangi bir tarayıcıda bu adresi ziyaret edebilirsiniz.
-- **Program gibi (önerilen):** aşağıdaki "Masaüstü kısayolları" adımını
-  kurarsanız, panel Edge'in "uygulama modunda" (adres çubuğu, sekmeler
-  yok — sıradan bir program penceresi gibi) açılır; IP/adres yazmanıza
-  gerek kalmaz. Panel zaten açıksa, tekrar başlatmak ikinci bir sunucu
-  açmaz, sadece pencereyi öne getirir.
+Üst çubuktaki arama kutusuyla **tüm geçmiş günlerde** başlık, metin ve
+adres içinde arama yapılır. Bir oturumun proje etiketine tıklayarak
+projesini elle düzeltebilirsiniz. Gece yarısı geçince panel kendiliğinden
+yeni güne geçer.
 
 ### 4. Masaüstü kısayolları (bir program gibi kullanmak için)
 
@@ -185,28 +187,13 @@ gibi seçenekler var. İmzalamadan dağıtırsanız Windows SmartScreen bir
 uyarı gösterir, kullanıcı "yine de çalıştır" der — küçük açık kaynak
 araçların çoğu böyle başlar.
 
-## GitHub'da açık kaynak olarak yayınlama
+## Sürüm yayınlama
 
-Depo zaten hazır: `git init` yapıldı, ilk commit atıldı, `.gitignore`
-kişisel verinizi (`data/`, `reports/`) asla commit'e dahil etmeyecek
-şekilde ayarlandı, `LICENSE` (MIT) eklendi. Kalan adımlar:
-
-1. [github.com/new](https://github.com/new) adresinden **boş** bir
-   repo oluşturun (README/license eklemeden — zaten var).
-2. Terminalde:
-   ```powershell
-   git remote add origin https://github.com/KULLANICI_ADINIZ/piyon-log.git
-   git branch -M main
-   git push -u origin main
-   ```
-3. Derlenmiş `.exe`'yi commit etmeyin (deponun şişmesine yol açar);
-   bunun yerine GitHub'ın "Releases" özelliğinden ayrı bir sürüm olarak
-   yükleyin, ya da Gumroad/Lemon Squeezy üzerinden "istediğini öde" ($0
-   dahil) şeklinde dağıtın.
-
-`git commit` her yaptığınızda `data/` ve `reports/` otomatik hariç
-tutulur — yine de göndermeden önce `git status` ile neyin ekleneceğini
-kontrol etmek iyi bir alışkanlıktır.
+Sürüm numarası iki yerdedir: `config.APP_VERSION` ve `PiyonLogSetup.iss`
+(`MyAppVersion`). `pyinstaller PiyonLog.spec` ile `dist/PiyonLog.exe`,
+Inno Setup ile `installer/PiyonLogSetup.exe` üretilir ve GitHub
+Releases'e yüklenir. Derleme çıktıları ve kişisel veri (`data/`,
+`reports/`, `build/`, `dist/`, `installer/`) repoya girmez (`.gitignore`).
 
 ## `data/log.db` hakkında
 
@@ -226,6 +213,10 @@ içinde saklanır — dosyalar kopyalansa bile başka bir bilgisayarda veya
 başka bir Windows hesabında açılamaz. Önceki bir sürümden şifresiz bir
 `log.db` geliyorsa, ilk açılışta otomatik olarak şifreli hâle taşınır ve
 orijinali `log.db.bak` olarak saklanır.
+
+Anahtar bu bilgisayara bağlı olduğu için bilgisayar bozulursa ya da
+değişirse `log.db` başka yerde açılamaz; bunun için **Yedekleme** var
+(aşağıda): yedek sizin parolanızla şifrelenir ve her bilgisayarda açılır.
 
 ## Windows Defender istisnası
 
@@ -297,7 +288,8 @@ düğmelerle):
   kaydı, günlük yazısından ya da özetinden birkaç satır, o güne tarihli
   görevler — plan ile gerçekleşen yan yana), ortada seçili günün açık
   sayfası (kayıt, günlük yazısı, yapay zekâ özeti, not editörü, Planner
-  görevleri, gecikmiş görevler), aşağıda sonraki 7 gün (yapay zekâ planı,
+  görevleri, gecikmiş görevler; Planner bağlıysa o günün odak süresi,
+  alışkanlıkları ve gelir-giderleri), aşağıda sonraki 7 gün (yapay zekâ planı,
   tarihli görevler, plan notları, tarihsiz görevler). Sayfa bugünde açılır;
   yukarı kaydırınca geçmiş, aşağı kaydırınca gelecek. ‹ › ile gün gün
   ilerlenir. Kısa günlerdeki "❦ günlüğünü yaz" / "✦ özetle" eksik metni
@@ -352,7 +344,9 @@ günde nerede ne kadar yazdığınızı gösterir; seçim hemen kaydedilir.
 
 **Notlar** sayfası bütün notları tek yerde toplar: güne bağlı olmayan
 serbest notlar (başlık, sabitleme, silme) ve Günlük'e yazdığınız gün
-notları. Hepsi aranabilir. Editör gelişmiştir (görsel / markdown
+notları. Hepsi aranabilir. Soldaki küçük takvimde notu olan günler
+noktayla işaretlidir; bir güne tıklayıp o güne doğrudan not yazarsınız
+(Günlük'teki gün notuyla aynıdır). Editör gelişmiştir (görsel / markdown
 sekmeleri, başlık, liste, yapılacaklar, tablo, bağlantı, alıntı, kod) ve
 yazarken otomatik kaydeder (Ctrl+S ile hemen). Editör
 [Toast UI Editor](https://ui.toast.com/tui-editor) (MIT) üzerine kuruludur,
@@ -362,9 +356,17 @@ yazarken otomatik kaydeder (Ctrl+S ile hemen). Editör
 
 **Sohbet** sayfasında yapay zekâya kendi verinizle ilgili soru
 sorarsınız: "Bu hafta zamanım nereye gitti?", "Yarın için plan öner",
-"Gecikmiş görevlerim neler?". Model gerektiğinde kayıtlara kendisi bakar
-(gün ayrıntısı, aralık özeti, geçmişte arama, Planner görevleri) ve görev
-önerebilir; öneriler kart olarak gelir, "Planner'a ekle" ile eklenir.
+"Nomad Box hakkında ne not almıştım?". Model sizi Hafıza'dan tanır ve
+gerektiğinde kendisi bakar: gün ayrıntısı, aralık özeti, geçmişte arama,
+notlarınız, Planner görevleri (açıklamalarıyla), odak, alışkanlık ve
+finans kayıtları. Kendiniz hakkında bir şey söylediğinizde ya da bir
+bilgiyi düzelttiğinizde onu hemen Hafıza'ya yazar.
+
+Planner'da değişiklik (görev ekle / düzenle / tamamla / sil, alışkanlık
+işaretle, gelir-gider kaydet) önce kart olarak gelir; **Uygula** derseniz
+yapılır, birden fazlaysa "Hepsini uygula". Silme her zaman ayrıca onay ister.
+Notlar, görev açıklamaları ve finans yalnızca "metinleri modele gönder"
+ayarı açıkken modele gider.
 
 ## Hafıza
 
@@ -374,6 +376,9 @@ bunları özetlerden ve sohbetlerden **kendisi öğrenir**; **Hafıza**
 sayfasında hepsini görür, ekler, düzeltir ya da silersiniz. Sizin yazdığınız
 veya düzelttiğiniz bilgiyi yapay zekâ değiştirmez. Her özet, plan ve sohbet
 bu bilgilerle başlar. Kendiliğinden öğrenme Hafıza sayfasından kapatılabilir.
+Zamanla tekrar eden maddeler birikirse **Hafızayı toparla** yapay zekânın
+öğrendiklerini tekrarsız, çelişkisiz bir listeye indirir (sizin yazdıklarınız
+aynen kalır; çok fazla bilgi atılacaksa hiçbir şey değişmez).
 
 ## Piyon Planner
 
@@ -387,17 +392,62 @@ an kesebilirsiniz.
 
 Arka planda: Log, Planner'dan yalnızca sizin panolarınıza erişen, size
 özel bir anahtar alır (tek kullanımlık kod + PKCE; anahtar Log'un şifreli
-veritabanında durur, panele geri gönderilmez). Log görevleri okur ve yeni
-görev ekler; silemez, Planner'daki başka verilerinize erişemez. Ham kayıt,
-klavye metni ve günlük yazısı Planner'a gönderilmez. Kendi Planner
+veritabanında durur, panele geri gönderilmez). Bu anahtarla görevleri okur,
+ekler, düzenler, tamamlar ve siler; odak (pomodoro), alışkanlık ve finans
+kayıtlarını okur, alışkanlık işaretler, gelir-gider ekler. Hesabınıza, ekip
+üyelerine ve Planner ayarlarına dokunamaz. 1.4'te kurulan bağlantılar yalnızca
+görev okuyup ekleyebilir; Ayarlar'daki "Yeni izinlerle bağlan" ile
+yükseltilir. Ham kayıt, klavye metni ve günlük yazısı Planner'a gönderilmez. Kendi Planner
 sunucunuzu kullanıyorsanız adresleri "Gelişmiş" bölümünden değiştirirsiniz.
 
 Bağlantı iki yönlüdür:
 
 - Planner görevleri Günlük'te günlerine yerleşir; yapay zekâ özetleri o
   günün planıyla yapılanı karşılaştırır.
+- Bir göreve tıklayınca görev penceresi açılır: başlık, sütun, tarih,
+  öncelik ve açıklama (görsel editörle) buradan düzenlenir, görev
+  tamamlanır ya da silinir; değişiklik Planner'a anında yazılır.
+- Gün sayfasında o günün odak süresi, alışkanlıkları (tıklayıp işaretlenir)
+  ve gelir-giderleri (eklenir / silinir) görünür.
 - Plan ve sohbet önerileri, gün çekmecesindeki "görev ekle" kutusu
   Planner'a görev yazar (panonun ilk sütununa, `piyon-log` etiketiyle).
+
+## Yedekleme
+
+Ayarlar → **Yedekleme**. Bir yedek parolası belirlersiniz (en az 8
+karakter); yedek bu parolayla şifrelenir (SQLCipher). Parolayı bilen her
+bilgisayarda geri yüklenir; bilmeyen, Google dahil, açamaz. **Parolayı
+unutursanız yedek açılamaz.** Parola bu bilgisayarda DPAPI ile korunarak
+saklanır (otomatik yedek için) ve panele hiç gönderilmez.
+
+- **Şimdi yedekle** ya da "her gün kendiliğinden yedekle" (varsayılan açık;
+  parola belirlenmeden hiçbir şey yapmaz). Yedekler `data/backups/`
+  klasöründedir; son 10 tanesi tutulur.
+- **Google Drive:** "Google Drive'a bağlan" deyince tarayıcıda Google'ın
+  izin sayfası açılır; izin verince yedekler Drive'ınızdaki "Piyon Log
+  Yedekleri" klasörüne de gider (son 30 tanesi kalır, eskiler çöp kutusuna
+  taşınır). Bilgisayarda Google Drive programının kurulu olması gerekmez.
+  Piyon Log yalnızca `drive.file` izni ister: Drive'da sadece kendi açtığı
+  dosyaları görür, başka hiçbir dosyanıza erişemez.
+- **Geri yükleme:** listeden (bu bilgisayardaki ya da Drive'daki) bir yedek
+  seçip parolasını yazarsınız. Yedek, Piyon Log yeniden başlayınca şimdiki
+  veritabanının yerine geçer; şimdiki veritabanı silinmez,
+  `data/restore/` klasörüne taşınır. Bu bilgisayarın yedekleme ve Google
+  ayarları korunur.
+
+Google bağlantısı için bir kerelik bir OAuth istemcisi gerekir (Google
+bunu her uygulamadan ister; kendi hesabınızda, ücretsiz):
+
+1. [console.cloud.google.com](https://console.cloud.google.com)'da yeni bir proje açın.
+2. API'ler ve Hizmetler → Kitaplık: **Google Drive API**'yi etkinleştirin.
+3. OAuth izin ekranı: kullanıcı türü **Harici**, uygulama adı "Piyon Log".
+   Ardından **Uygulamayı yayınlayın** (Üretim). "Test" durumunda kalırsa
+   Google izni 7 günde bir düşürür. `drive.file` hassas izin sayılmadığı
+   için Google incelemesi gerekmez.
+4. Kimlik bilgileri → Kimlik bilgisi oluştur → OAuth istemci kimliği →
+   **Masaüstü uygulaması**.
+5. İstemci kimliğini ve gizli anahtarı Ayarlar → Yedekleme → "Google
+   istemcisi" bölümüne yapıştırıp kaydedin; sonra "Google Drive'a bağlan".
 
 ## Yapay zekâ
 
@@ -429,10 +479,10 @@ gösterilmez.
 
 ## Güvenlik ve gizlilik notları
 
-- Tüm veri lokaldir. Ağ istekleri yalnızca sizin ayarladığınız iki yere
+- Tüm veri lokaldir. Ağ istekleri yalnızca sizin ayarladığınız üç yere
   gider: yapay zekâ sağlayıcısı (özet, günlük yazısı, plan, sohbet; Ollama seçiliyse
-  yalnızca `localhost`) ve Piyon Planner. İkisi de ayarlanmadıkça hiçbir
-  istek yapılmaz.
+  yalnızca `localhost`), Piyon Planner ve Google Drive (yalnızca parolayla
+  şifrelenmiş yedek dosyası). Hiçbiri ayarlanmadıkça hiçbir istek yapılmaz.
 - Panel sunucusu yalnızca kendi adresinden (`127.0.0.1:8420`) gelen
   isteklere yanıt verir; başka bir web sitesi tarayıcınız üzerinden ona
   istek atamaz (Host/Origin kontrolü).
@@ -458,15 +508,18 @@ piyon-log/
 ├── ai_context.py            # modele giden bağlam (gün / hafta / ay / plan / günlük yazısı)
 ├── message_sources.py       # günlük yazısına yazdıkları katılan uygulama / siteler
 ├── ai.py                    # özetler (gün / hafta / ay), günlük yazısı ve 7 günlük plan
-├── chat.py                  # sohbet: araç çağırma, görev önerileri
-├── memory.py                # hafıza: seni tanıyan kısa bilgiler
-├── planner.py               # Piyon Planner bağlantısı (görev okuma / ekleme)
+├── chat.py                  # sohbet: araç çağırma, hafızaya yazma, uygulanabilir öneriler
+├── memory.py                # hafıza: seni tanıyan kısa bilgiler (öğrenme, toparlama)
+├── planner.py               # Piyon Planner bağlantısı ve görevler (oku / ekle / düzenle / sil)
+├── planner_life.py          # Planner'daki odak, alışkanlık ve finans
+├── backup.py                # parolalı yedek, otomatik yedek, geri yükleme
+├── gdrive.py                # yedekleri Google Drive'a gönderme (OAuth, drive.file)
 ├── notes.py                 # notlar: serbest + günlük notları tek listede
 ├── auto_summary.py          # isteğe bağlı otomatik özet ve günlük yazısı
 ├── journal.py               # günlük: aralık verisi (kayıt + özet + günlük yazısı + not + görev)
 ├── api.py                   # panelin HTTP uç noktaları (rota tabloları)
 ├── redact.py                # metin sansürleme / temizleme katmanı
-├── crypto_key.py            # DPAPI ile korunan veritabanı şifreleme anahtarı
+├── crypto_key.py            # DPAPI ile korunan veritabanı anahtarı ve küçük sırlar
 ├── db.py                    # SQLite şema, yazma/okuma, proje kuralları
 ├── digest.py                # akşam raporu üretici (şablon tabanlı)
 ├── ui_server.py             # panel sunucusu (güvenlik, statik dosya, yönlendirme)

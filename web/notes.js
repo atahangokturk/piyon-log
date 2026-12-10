@@ -1,8 +1,10 @@
 // Piyon Log - "Notlar" sayfası: bütün notlar tek yerde.
-// Solda liste (arama, Tümü / Notlar / Günlük filtresi, sabitlenenler önce),
-// sağda gelişmiş editör. İki tür not var:
+// Solda liste (arama, Tümü / Notlar / Günlük filtresi, sabitlenenler önce)
+// ve küçük ay takvimi (notes-calendar.js), sağda gelişmiş editör.
+// İki tür not var:
 //   serbest not  güne bağlı olmayan; başlık, sabitleme, silme
-//   günlük notu  Günlük sayfasındaki bir günün notu; buradan da düzenlenir
+//   günlük notu  bir günün notu; takvimden bir gün seçip yazılır, Günlük
+//                sayfasındaki gün notuyla aynıdır
 // Kayıt otomatiktir (editor.js).
 
 const PiyonNotes = (() => {
@@ -18,7 +20,9 @@ const PiyonNotes = (() => {
     main: $("notes-main"),
   };
 
-  const st = { items: [], filter: "all", selected: null, editor: null, searchTimer: null };
+  // noteDays: notu olan günler (takvimdeki noktalar; aramadan bağımsız)
+  const st = { items: [], filter: "all", selected: null, editor: null, searchTimer: null, noteDays: new Set() };
+  const calendar = PiyonNotesCalendar.create($("notes-calendar"), (day) => openDay(day));
 
   const key = (item) => `${item.kind}:${item.id}`;
 
@@ -50,12 +54,29 @@ const PiyonNotes = (() => {
   }
 
   async function loadList() {
+    const query = ui.search.value.trim();
     try {
-      st.items = await PiyonApi.notes(ui.search.value.trim());
+      st.items = await PiyonApi.notes(query);
     } catch (e) {
       st.items = [];
     }
+    if (!query) {
+      st.noteDays = new Set(st.items.filter((i) => i.kind === "daily").map((i) => i.date));
+      calendar.setMarks(st.noteDays);
+    }
     renderList();
+  }
+
+  /** Takvimden seçilen günün notu: listede varsa o, yoksa yazılınca oluşacak boş bir gün notu. */
+  function openDay(day) {
+    const existing = st.items.find((i) => i.kind === "daily" && i.date === day);
+    select(existing || { kind: "daily", id: day, date: day, title: day, preview: "", pinned: false, updated_at: "" });
+  }
+
+  function markDay(day, hasText) {
+    if (hasText) st.noteDays.add(day);
+    else st.noteDays.delete(day);
+    calendar.setMarks(st.noteDays);
   }
 
   // --- editör ---
@@ -73,7 +94,11 @@ const PiyonNotes = (() => {
     const box = el("div", "split-placeholder");
     box.append(
       el("div", "split-placeholder-title", "Notların burada"),
-      el("div", "", "Soldan bir not seç ya da yeni bir not başlat. Günlüğe yazdığın günlük notlar da burada listelenir; aramak için yukarıdaki kutuyu kullan.")
+      el(
+        "div",
+        "",
+        "Soldan bir not seç, yeni bir not başlat ya da takvimden bir gün seçip o güne yaz. Günlüğe yazdığın gün notları da burada; aramak için yukarıdaki kutuyu kullan."
+      )
     );
     ui.main.appendChild(box);
   }
@@ -81,6 +106,7 @@ const PiyonNotes = (() => {
   async function select(item) {
     await closeEditor();
     st.selected = item;
+    calendar.setSelected(item.kind === "daily" ? item.date : null);
     renderList();
     let note;
     try {
@@ -150,11 +176,26 @@ const PiyonNotes = (() => {
     const editor = PiyonEditor.create({
       value: note.content || "",
       height: "calc(100vh - 190px)",
-      placeholder: "Yazmaya başla… (başlık, liste, yapılacaklar, tablo, bağlantı)",
+      placeholder:
+        item.kind === "daily"
+          ? "Bu güne not yaz… (ne oldu, ne düşündün, ne yapacaksın)"
+          : "Yazmaya başla… (başlık, liste, yapılacaklar, tablo, bağlantı)",
       onSave: async (text) => {
-        if (item.kind === "free") await PiyonApi.updateNote(item.id, { content: text });
-        else await PiyonApi.saveJournalNote(item.date, text);
-        refreshItem(item, { preview: PiyonMarkdown.plain(text, 120) });
+        if (item.kind === "free") {
+          await PiyonApi.updateNote(item.id, { content: text });
+          refreshItem(item, { preview: PiyonMarkdown.plain(text, 120) });
+          return;
+        }
+        await PiyonApi.saveJournalNote(item.date, text);
+        markDay(item.date, !!text.trim());
+        if (st.items.includes(item)) {
+          refreshItem(item, { preview: PiyonMarkdown.plain(text, 120) });
+          return;
+        }
+        // takvimden açılan yeni gün notu: listeye girsin, sonraki kayıtlar listedeki öğeyi güncellesin
+        await loadList();
+        const listed = st.items.find((i) => key(i) === key(item));
+        if (listed) item = st.selected = listed;
       },
     });
     st.editor = editor;

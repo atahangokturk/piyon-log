@@ -51,8 +51,7 @@ const PiyonDay = (() => {
       today: data.today,
       aiConfigured: st.aiConfigured,
       diarySources: st.diarySources,
-      plannerConnected: data.planner.connected && !data.planner.error,
-      plannerError: data.planner.error,
+      ...PiyonJournalParts.plannerContext(data.planner),
       reload: () => {
         st.changed = true;
         return load();

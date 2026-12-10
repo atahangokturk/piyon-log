@@ -16,6 +16,8 @@ const PiyonMemory = (() => {
     error: $("memory-error"),
     groups: $("memory-groups"),
     count: $("memory-count"),
+    tidy: $("memory-tidy"),
+    tidyStatus: $("memory-tidy-status"),
   };
 
   const st = { categories: {}, facts: [] };
@@ -24,6 +26,7 @@ const PiyonMemory = (() => {
     if (source === "elle") return "sen yazdın";
     if (!source) return "";
     if (source.startsWith("sohbet")) return "sohbetten öğrendi";
+    if (source === "toparlama") return "toparlandı";
     const m = source.match(/^ozet:(day|week|month):(\d{4}-\d{2}-\d{2})$/);
     if (m) {
       const kind = { day: "gün", week: "hafta", month: "ay" }[m[1]];
@@ -131,6 +134,24 @@ const PiyonMemory = (() => {
     if (await act(() => PiyonApi.addMemory(ui.category.value, content))) ui.text.value = "";
   }
 
+  async function tidy() {
+    const learned = st.facts.filter((f) => f.source !== "elle").length;
+    const question =
+      `Yapay zekânın öğrendiği ${learned} bilgi tekrarsız ve çelişkisiz bir listeye toparlansın mı?\n\n` +
+      "Aynı şeyi söyleyen maddeler birleşir, geçici olaylar atılır. Senin yazdığın bilgiler aynen kalır.";
+    if (!learned || !confirm(question)) return;
+    const label = ui.tidy.textContent;
+    ui.tidy.disabled = true;
+    ui.tidy.textContent = "toparlanıyor…";
+    let result = null;
+    if (await act(async () => (result = await PiyonApi.tidyMemory()))) {
+      ui.tidyStatus.textContent = `Toparlandı: ${result.tidy.before} bilgi → ${result.tidy.after}.`;
+    }
+    ui.tidy.disabled = false;
+    ui.tidy.textContent = label;
+  }
+
+  ui.tidy.addEventListener("click", tidy);
   ui.add.addEventListener("click", add);
   ui.text.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {

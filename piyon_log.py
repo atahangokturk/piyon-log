@@ -18,9 +18,13 @@ Kullanım:
     -> Toplayıcı arka planda başlar, panel kendi penceresinde açılır.
     python piyon_log.py --background
     -> Pencere gizli başlar, sadece tepsi simgesi görünür (bilgisayar açılışı için).
+    python piyon_log.py --restart-after <pid>
+    -> Önce o süreç kapanana kadar bekler (uygulamanın kendini yeniden başlatması;
+       ör. geri yüklenen yedek açılışta uygulanır, bkz. backup.py).
 """
 
 import os
+import subprocess
 import sys
 import threading
 from http.server import ThreadingHTTPServer
@@ -30,6 +34,7 @@ import requests
 import win32con
 import win32gui
 
+import backup
 import config
 import db
 import ui_server
@@ -39,6 +44,7 @@ from tray import TrayIcon
 
 LOCK_PATH = config.DB_PATH.parent / "app.lock"
 WINDOW_TITLE = "Piyon Log"
+RESTART_WAIT_S = 30
 
 
 def _acquire_lock() -> bool:
@@ -60,6 +66,29 @@ def _release_lock():
         LOCK_PATH.unlink()
     except FileNotFoundError:
         pass
+
+
+def _wait_for_previous():
+    """--restart-after <pid>: eski kopya kapanana (kilidi bırakana) kadar bekler."""
+    if "--restart-after" not in sys.argv:
+        return
+    try:
+        pid = int(sys.argv[sys.argv.index("--restart-after") + 1])
+        psutil.Process(pid).wait(timeout=RESTART_WAIT_S)
+    except (IndexError, ValueError, psutil.NoSuchProcess, psutil.TimeoutExpired):
+        pass
+
+
+def _start_new_copy():
+    """Uygulamanın yeni bir kopyasını başlatır; o kopya bu süreç kapanınca açılır."""
+    if getattr(sys, "frozen", False):
+        args = [sys.executable]
+    else:
+        args = [sys.executable, os.path.abspath(__file__)]
+    # Tek dosyalık .exe: yeni kopya bu sürecin geçici klasörünü değil kendininkini kullansın.
+    env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(args + ["--restart-after", str(os.getpid())], env=env, creationflags=flags, close_fds=True)
 
 
 def _show_running_instance(url: str):
@@ -102,7 +131,7 @@ class DesktopApp:
             hidden=self._start_hidden,
         )
         self._window.events.closing += self._on_closing
-        ui_server.set_desktop_handlers(show=self.show, quit=self.quit)
+        ui_server.set_desktop_handlers(show=self.show, quit=self.quit, restart=self.restart)
         self._tray.start()
         try:
             webview.start()
@@ -120,6 +149,10 @@ class DesktopApp:
         self._quitting = True
         if self._window is not None:
             self._window.destroy()
+
+    def restart(self):
+        _start_new_copy()
+        self.quit()
 
     def _on_closing(self):
         """Pencerenin X'i uygulamayı kapatmaz, gizler. False dönmek kapanmayı iptal eder."""
@@ -139,6 +172,7 @@ def main():
     url = f"http://{ui_server.HOST}:{ui_server.PORT}/"
     background = "--background" in sys.argv  # bilgisayar açılışında sessizce başlamak için
 
+    _wait_for_previous()
     if not _acquire_lock():
         print("[Piyon Log] Uygulama zaten çalışıyor, pencere öne getiriliyor.")
         _show_running_instance(url)
@@ -147,7 +181,11 @@ def main():
     server = None
     collector = Collector()
     auto_summary = AutoSummarizer()
+    auto_backup = backup.AutoBackup()
     try:
+        restored = backup.apply_pending_restore()  # veritabanı açılmadan önce
+        if restored:
+            print(f"[Piyon Log] {restored}")
         db.init_db()
         threading.Thread(target=collector.start, name="piyon-collector", daemon=True).start()
 
@@ -155,10 +193,12 @@ def main():
         threading.Thread(target=server.serve_forever, name="piyon-http", daemon=True).start()
         print(f"[Piyon Log] Uygulama çalışıyor: {url}")
         auto_summary.start()
+        auto_backup.start()
 
         DesktopApp(url, start_hidden=background).run()
     finally:
         auto_summary.stop()
+        auto_backup.stop()
         collector.stop()  # açık oturum kaybolmasın, veritabanına yazılsın
         if server is not None:
             server.shutdown()

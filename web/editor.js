@@ -7,6 +7,10 @@
 // (PiyonMarkdown) gösterilir; editör ancak tıklanınca kurulur. Kaydetme işini
 // çağıran taraf onSave ile verir. Toast UI yüklenemezse düz metin kutusuna
 // düşer.
+//
+// format: "html" ile metin markdown yerine HTML olarak girer ve çıkar
+// (Piyon Planner görev açıklamaları): yalnızca görsel düzenleme, önizleme
+// PiyonHtml ile temizlenerek gösterilir.
 
 const PiyonEditor = (() => {
   const AUTOSAVE_MS = 900;
@@ -24,14 +28,18 @@ const PiyonEditor = (() => {
     document.querySelectorAll(".md-host").forEach((h) => h.classList.toggle("toastui-editor-dark", isDark()));
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
+  const isHtml = (opts) => opts.format === "html";
+
   /** Toast UI ya da (yüklenemezse) düz metin kutusu: {getValue, focus, destroy}. */
   function mountEngine(host, opts, onChange, onBlur) {
     if (window.toastui && window.toastui.Editor) {
       host.classList.toggle("toastui-editor-dark", isDark());
+      const html = isHtml(opts);
       const ed = new window.toastui.Editor({
         el: host,
-        initialValue: opts.value || "",
-        initialEditType: opts.mode || "wysiwyg",
+        initialValue: html ? "" : opts.value || "",
+        initialEditType: html ? "wysiwyg" : opts.mode || "wysiwyg",
+        hideModeSwitch: html,
         previewStyle: "tab",
         height: opts.height || "auto",
         minHeight: opts.minHeight || "180px",
@@ -42,6 +50,14 @@ const PiyonEditor = (() => {
         linkAttributes: { target: "_blank", rel: "noopener noreferrer" },
         events: { change: onChange, blur: onBlur },
       });
+      if (html) {
+        ed.setHTML(opts.value || "", false); // Toast UI içeri alırken temizler (DOMPurify)
+        return {
+          getValue: () => (ed.getMarkdown().trim() ? ed.getHTML() : ""),
+          focus: () => ed.focus(),
+          destroy: () => ed.destroy(),
+        };
+      }
       return {
         getValue: () => ed.getMarkdown(),
         focus: () => ed.focus(),
@@ -68,6 +84,7 @@ const PiyonEditor = (() => {
    * @param {string} [opts.height]            ör. "auto" ya da "calc(100vh - 260px)"
    * @param {string} [opts.minHeight]
    * @param {string} [opts.emptyText]         boş önizlemede görünen yazı
+   * @param {string} [opts.format]            "html": HTML girer/çıkar (varsayılan markdown)
    */
   function create(opts) {
     let value = opts.value || "";
@@ -146,9 +163,12 @@ const PiyonEditor = (() => {
         engine = null;
         host.innerHTML = "";
       }
-      preview.innerHTML = value.trim()
-        ? PiyonMarkdown.render(value)
-        : `<p class="md-empty">${PiyonMarkdown.escapeHtml(opts.emptyText || opts.placeholder || "Boş — yazmak için tıkla")}</p>`;
+      const empty = isHtml(opts) ? !PiyonHtml.text(value) : !value.trim();
+      preview.innerHTML = empty
+        ? `<p class="md-empty">${PiyonMarkdown.escapeHtml(opts.emptyText || opts.placeholder || "Boş — yazmak için tıkla")}</p>`
+        : isHtml(opts)
+          ? PiyonHtml.sanitize(value)
+          : PiyonMarkdown.render(value);
       root.classList.add("md-previewing");
     }
 

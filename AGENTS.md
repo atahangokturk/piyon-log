@@ -50,15 +50,18 @@ veriye dokunmadan).
 | `browser_url.py` | tarayıcı adres çubuğunu UI Automation ile okuyan arka plan iş parçacığı |
 | `redact.py` | diske yazmadan önce metin/başlık/URL sansürü |
 | `db.py` | TÜM veritabanı erişimi (bağlantı havuzu, şema, geçişler, sorgular) |
-| `crypto_key.py` | DPAPI ile korunan veritabanı anahtarı |
+| `crypto_key.py` | DPAPI ile korunan veritabanı anahtarı; ayarlarda saklanan küçük sırlar (`protect_text`) |
 | `digest.py` | şablon tabanlı markdown rapor + biçimlendirme yardımcıları |
 | `ai_client.py` | modelle konuşma: OpenAI uyumlu `chat()` (araç çağırma, JSON), AI ayarları |
 | `ai_context.py` | modele NE gideceği: gün / hafta / ay / plan / günlük yazısı bağlamı (gizlilik ayarına uyar) |
 | `ai.py` | özetler (gün/hafta/ay; ay özeti ayın son gününe kaydedilir), günlük yazısı (`diary`, kullanıcının ağzından) ve 7 günlük plan |
 | `message_sources.py` | günlük yazısına kullanıcının kendi yazdıkları hangi uygulama / siteden katılsın (`ai.message_sources`) |
-| `chat.py` | sohbet: araçlar (gün, aralık, arama, Planner, görev önerisi), oturumlar |
-| `memory.py` | hafıza: kategorili kısa bilgiler; özet/sohbetten öğrenme; `elle` olanlara dokunmaz |
-| `planner.py` | Piyon Planner: tek tıkla bağlanma (tarayıcıda onay, PKCE), görev okuma / ekleme, 60 sn önbellek |
+| `chat.py` | sohbet: araçlar (gün, aralık, arama, notlar, Planner görev / odak / alışkanlık / finans, `hafiza_kaydet`), uygulanabilir öneriler (`apply_proposal`), oturumlar; hangi aracın verileceği ayarlara bağlı (`_available_tools`) |
+| `memory.py` | hafıza: kategorili kısa bilgiler; özet/sohbetten öğrenme, sohbetten anında yazma (`remember`), toparlama (`tidy`); `elle` olanlara dokunmaz |
+| `planner.py` | Piyon Planner: tek tıkla bağlanma (tarayıcıda onay, PKCE, `basic`/`full` izin), görev okuma / ekleme / düzenleme / silme, açıklama HTML <-> düz metin, 60 sn önbellek |
+| `planner_life.py` | Planner'daki odak (pomodoro), alışkanlık ve finans: okuma, günlük için gün gün özet (`day_extras`), alışkanlık işaretleme, gelir-gider; yalnızca `full` izinle |
+| `backup.py` | parolalı yedek (SQLCipher export), yerelde son 10, otomatik günlük yedek (`AutoBackup`), iki adımlı geri yükleme (hazırla -> açılışta uygula, eski DB `data/restore`'a taşınır) |
+| `gdrive.py` | Google Drive: OAuth masaüstü + PKCE (rastgele portta tek kullanımlık geri dönüş), `drive.file` izni, yükleme / liste / indirme / eskileri çöpe |
 | `notes.py` | serbest notlar + günlük notları tek, aranabilir liste |
 | `journal.py` | Günlük için bir tarih aralığının gün gün verisi (kayıt + özet + not + görev) |
 | `auto_summary.py` | ayarda açıksa saatte bir eksik gün/hafta/ay özetlerini ve günlük yazılarını üreten iş parçacığı |
@@ -77,8 +80,12 @@ Panel (`web/`, framework'süz düz JS; `index.html`'deki sırayla yüklenir):
 | `editor.js` | `PiyonEditor.create`: Toast UI tabanlı editör, önizlemeyle başlar, otomatik kayıt |
 | `cards.js` | `PiyonCards`: kart tipleri (kayıt, AI özeti, not, görev, öneri, bilgi) |
 | `journal*.js` | Günlük: `journal.js` yönetir, `journal-views.js` Akış/Hafta/Ay çizer (zaman çizgisi, defter takvimi), `journal-parts.js` ortak parçalar (gün sayfası, kartlar), `journal-day.js` gün çekmecesi |
-| `notes.js`, `chat.js`, `memory.js` | Notlar, Sohbet, Hafıza sayfaları |
+| `notes.js`, `notes-calendar.js` | Notlar sayfası; küçük ay takvimi (bir güne not yazmak) |
+| `chat.js`, `memory.js` | Sohbet (öneri kartları, "Hepsini uygula"), Hafıza ("Hafızayı toparla") |
+| `html-safe.js` | `PiyonHtml.sanitize`: Planner açıklamalarındaki HTML'i beyaz listeyle gösterme (uzak görsel yok) |
+| `task-editor.js` | `PiyonTaskEditor`: görev penceresi (başlık, sütun, tarih, öncelik, WYSIWYG açıklama, sil) |
 | `settings.js` | Ayarlar: yapay zekâ sağlayıcısı, günlük yazısı kaynakları, Piyon Planner bağlantısı |
+| `backup.js` | Ayarlar → Yedekleme: parola, şimdi yedekle, Google Drive bağlantısı, geri yükleme |
 | `vendor/toastui/` | Toast UI Editor 3.2.3 (MIT) paketi; nasıl üretildiği `README.md`'de |
 
 ## Kurallar
@@ -90,9 +97,11 @@ Panel (`web/`, framework'süz düz JS; `index.html`'deki sırayla yüklenir):
   alınmadan yeniden üretilmez; otomatik iş yalnızca eksik olanı yazar.
   Şema değişikliği yalnızca ekleme ile yapılır: yeni sütun ->
   `db._ADDED_COLUMNS`, yeni tablo -> `SCHEMA` içinde `CREATE TABLE IF NOT EXISTS`.
-- **Ağ yok, iki istisna:** `ai_client.chat` (yapay zekâ) ve `planner._request`
-  (Piyon Planner). İkisi de yalnızca kullanıcı panelden ayarladığında
-  çalışır. Klavye metni ve notlar modele varsayılan olarak gitmez
+- **Ağ yok, üç istisna:** `ai_client.chat` (yapay zekâ), `planner._request`
+  (Piyon Planner) ve `gdrive` (Google Drive; yalnızca parolayla şifrelenmiş
+  yedek dosyası gider). Üçü de yalnızca kullanıcı panelden ayarladığında
+  çalışır. Sohbette notlar, görev açıklamaları ve finans da `ai.include_text`
+  kapalıyken modele verilmez (araç hiç sunulmaz). Klavye metni ve notlar modele varsayılan olarak gitmez
   (`ai.include_text`). Günlük yazısı include_text'e bakmaz; yalnızca
   kullanıcının Ayarlar'da seçtiği kaynakların metnini gönderir
   (`ai.message_sources`, varsayılan boş; bkz. `message_sources.py`).
@@ -123,7 +132,16 @@ Panel (`web/`, framework'süz düz JS; `index.html`'deki sırayla yüklenir):
   başlıklarını kontrol eder (DNS rebinding / CSRF). Yeni uç noktalar bu
   kontrolden otomatik geçer; atlatılmamalı.
 - **API anahtarı panele geri gönderilmez** (`ai.public_config` sadece
-  `has_key` döner).
+  `has_key` döner). Aynısı yedek parolası ve Google anahtarları için de
+  geçerlidir; bunlar ayarlarda DPAPI ile korunarak durur
+  (`crypto_key.protect_text`), başka bilgisayarda çözülemez.
+- **Yapay zekâ Planner'da kendiliğinden değişiklik yapmaz.** Sohbet `*_oner`
+  araçlarıyla öneri bırakır; kullanıcı "Uygula" deyince `chat.apply_proposal`
+  yapar. Silme önerisi panelde ayrıca onay ister.
+- **Yedek ve geri yükleme:** geri yükleme şimdiki veritabanını silmez,
+  `data/restore/log-onceki-*.db` olarak taşır. Çalışan uygulamada veritabanı
+  dosyası değiştirilmez; `backup.apply_pending_restore` açılışta,
+  `db.init_db`'den önce çalışır.
 - Yeni uç nokta = `api.py`'de `@get`/`@post` ile bir fonksiyon (+ `web/http.js`
   içindeki `PiyonApi`'ye bir satır). `if/elif` zinciri yazılmaz. Kullanıcıya
   gösterilecek hata `AiError` / `PlannerError` / `ValueError` fırlatılarak
@@ -165,3 +183,11 @@ yazılır); daha eskisi tepsiden "Çık" ile kapatılmalıdır.
   Günlük pano görünümünden defter görünümüne: Akış zaman çizgisi, kâğıt
   sayfası, çizgili ay takvimi. Piyon Planner'a tek tıkla bağlanma
   (kullanıcıya özel anahtar; Planner'da "Bağlı uygulamalar").
+- 1.5: Planner ile tam iki yönlü bağlantı (`full` izin; görev düzenle /
+  tamamla / sil, görev penceresi ve WYSIWYG açıklama; günde odak,
+  alışkanlık, gelir-gider). Daha akıllı sohbet: hafızanın tamamı (16 bin
+  karaktere kadar, kullanıcının yazdıkları önce), anında hafızaya yazma,
+  notlar ve Planner araçları, "Uygula"lı öneriler, yeni sistem istemi;
+  "Hafızayı toparla". Notlar'da takvimden güne not. Parolalı yedek,
+  Google Drive'a gönderme, geri yükleme; uygulamanın kendini yeniden
+  başlatması (`--restart-after`).

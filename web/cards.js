@@ -158,15 +158,63 @@ const PiyonCards = (() => {
     return "open";
   }
 
-  function task(t, { today = null, showDate = false } = {}) {
+  /**
+   * Görev satırı: kutucuk tamamlar / geri alır, satıra tıklamak görev penceresini
+   * açar (PiyonTaskEditor). Açıklamanın düz metni (t.preview) altında görünür.
+   * @param {() => void} [onChanged]  görev değişince (sayfayı yenilemek için)
+   */
+  function task(t, { today = null, showDate = false, onChanged = null } = {}) {
     const state = taskState(t, today);
     const row = el("div", `pc pc-task pc-task-${state}`);
-    row.title = t.description ? `${t.title}\n\n${t.description}` : t.title;
-    row.appendChild(el("span", "pc-task-box", state === "done" ? "✓" : state === "late" ? "!" : ""));
-    row.appendChild(el("span", "pc-task-title", t.title));
+    row.tabIndex = 0;
+    row.title = "Görevi aç";
+
+    const box = el("button", "pc-task-box", state === "done" ? "✓" : state === "late" ? "!" : "");
+    box.type = "button";
+    box.title = t.done ? "Tamamlanmadı olarak işaretle" : "Tamamlandı olarak işaretle";
+    box.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      box.disabled = true;
+      try {
+        await PiyonApi.updatePlannerTask(t.id, { done: !t.done });
+        if (onChanged) onChanged();
+      } catch (err) {
+        toast(err.message);
+        box.disabled = false;
+      }
+    });
+
+    const main = el("div", "pc-task-main");
+    main.appendChild(el("span", "pc-task-title", t.title));
+    if (t.preview) main.appendChild(el("span", "pc-task-preview", t.preview));
+    row.append(box, main);
     if (showDate && t.due_date) row.appendChild(el("span", "pc-task-date", PiyonDates.shortDate(t.due_date)));
     if (t.status) row.appendChild(el("span", "pc-task-status", t.status));
+
+    const openTask = () => PiyonTaskEditor.open(t.id, { onChanged });
+    row.addEventListener("click", openTask);
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target === row) openTask();
+    });
     return row;
+  }
+
+  // --- kısa bildirim ---
+
+  let toastTimer = null;
+
+  /** Ekranın altında birkaç saniye görünen kısa mesaj (ör. bir işlem yapılamadı). */
+  function toast(message) {
+    let box = document.querySelector(".pc-toast");
+    if (!box) {
+      box = el("div", "pc-toast");
+      box.setAttribute("role", "status");
+      document.body.appendChild(box);
+    }
+    box.textContent = message;
+    box.classList.add("pc-toast-on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => box.classList.remove("pc-toast-on"), 5000);
   }
 
   // --- yapay zekâ görev önerisi ---
@@ -175,19 +223,38 @@ const PiyonCards = (() => {
    * @param {object} item  {title, due_date, reason, planner_id}
    * @param {(btn) => Promise<void>} onAdd  Planner'a ekler; hata fırlatabilir
    */
-  function proposal(item, { onAdd, showDate = true } = {}) {
-    const c = shell("plan", "◆ Öneri", { meta: showDate && item.due_date ? PiyonDates.dayTitle(item.due_date) : "" });
-    c.body.appendChild(el("div", "pc-plan-title", item.title));
+  // Öneri türleri (bkz. chat.py): türü olmayan eski öneriler görev eklemedir.
+  const PROPOSAL_KINDS = {
+    task_create: { label: "◆ Öneri", action: "Planner'a ekle", busy: "ekleniyor…", done: "Planner'da ✓" },
+    task_update: { label: "✎ Görev değişikliği", action: "Uygula", busy: "uygulanıyor…", done: "Uygulandı ✓" },
+    task_delete: { label: "✕ Görevi sil", action: "Sil", busy: "siliniyor…", done: "Silindi ✓", confirm: true },
+    habit_log: { label: "✓ Alışkanlık", action: "Uygula", busy: "işaretleniyor…", done: "İşaretlendi ✓" },
+    money_add: { label: "₺ Para kaydı", action: "Kaydet", busy: "kaydediliyor…", done: "Kaydedildi ✓" },
+  };
+
+  function proposalApplied(item) {
+    return !!(item.applied || item.planner_id);
+  }
+
+  /** Yapay zekânın önerisi; onApply verilirse tek tıkla uygulanır (Planner'a ekle / Uygula). */
+  function proposal(item, { onApply, showDate = true } = {}) {
+    const kind = PROPOSAL_KINDS[item.kind] || PROPOSAL_KINDS.task_create;
+    const isCreate = kind === PROPOSAL_KINDS.task_create;
+    const meta = isCreate && showDate && item.due_date ? PiyonDates.dayTitle(item.due_date) : "";
+    const c = shell("plan", kind.label, { meta });
+    c.card.classList.add(`pc-proposal-${item.kind || "task_create"}`);
+    c.body.appendChild(el("div", "pc-plan-title", isCreate ? item.title : item.summary));
     if (item.reason) c.body.appendChild(el("div", "pc-sub", item.reason));
-    if (item.planner_id) {
-      c.actions.appendChild(el("span", "pc-added", "Planner'da ✓"));
-    } else if (onAdd) {
-      const btn = el("button", "pill-btn pill-btn-accent pc-add", "Planner'a ekle");
+    if (proposalApplied(item)) {
+      c.actions.appendChild(el("span", "pc-added", kind.done));
+    } else if (onApply) {
+      const btn = el("button", "pill-btn pill-btn-accent pc-add", kind.action);
       btn.type = "button";
       btn.addEventListener("click", async (e) => {
         e.stopPropagation();
-        const ok = await runWith(btn, "ekleniyor…", () => onAdd(btn), c.error);
-        if (ok) btn.replaceWith(el("span", "pc-added", "Planner'da ✓"));
+        if (kind.confirm && !confirm(`${item.summary}?\n\nGörev Piyon Planner'dan da silinir.`)) return;
+        const ok = await runWith(btn, kind.busy, () => onApply(btn), c.error);
+        if (ok) btn.replaceWith(el("span", "pc-added", kind.done));
       });
       c.actions.appendChild(btn);
     }
@@ -203,5 +270,5 @@ const PiyonCards = (() => {
     return c.card;
   }
 
-  return { el, linkButton, runWith, shell, statsText, ai, aiEmpty, task, taskState, proposal, hint };
+  return { el, linkButton, runWith, shell, statsText, ai, aiEmpty, task, taskState, toast, proposal, proposalApplied, hint };
 })();

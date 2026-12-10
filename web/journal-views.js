@@ -115,6 +115,8 @@ const PiyonJournalViews = (() => {
     }
 
     if (day.tasks.length) body.appendChild(taskLines(day.tasks, ctx));
+    const life = P.lifeSummary(day);
+    if (life) body.appendChild(el("div", "tl-life", life));
 
     const actions = entryActions(day, ctx);
     if (actions) body.appendChild(actions);
@@ -128,6 +130,11 @@ const PiyonJournalViews = (() => {
       const state = PiyonCards.taskState(t, ctx.today);
       const li = el("li", `tl-task tl-task-${state}`);
       li.append(el("span", "tl-task-mark", marks[state]), el("span", "tl-task-title", t.title));
+      li.title = "Görevi aç";
+      li.addEventListener("click", (e) => {
+        e.stopPropagation(); // günü açmasın
+        PiyonTaskEditor.open(t.id, { onChanged: ctx.reload });
+      });
       box.appendChild(li);
     }
     if (tasks.length > MAX_TASKS) box.appendChild(el("li", "tl-task tl-task-more", `+${tasks.length - MAX_TASKS} görev daha`));

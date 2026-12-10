@@ -50,9 +50,9 @@ _CONTENT_TYPES = {
 }
 
 
-def set_desktop_handlers(show=None, quit=None):
-    """piyon_log.py'nin pencereyi gösterme ve çıkma işlevlerini API'ye bağlar."""
-    api.set_desktop_handlers(show=show, quit=quit)
+def set_desktop_handlers(show=None, quit=None, restart=None):
+    """piyon_log.py'nin pencereyi gösterme, çıkma ve yeniden başlama işlevlerini API'ye bağlar."""
+    api.set_desktop_handlers(show=show, quit=quit, restart=restart)
 
 
 def _static_path(url_path: str) -> Path | None:

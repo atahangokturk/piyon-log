@@ -211,6 +211,7 @@
             <button type="button" data-filter="free">Notlar</button>
             <button type="button" data-filter="daily">Günlük</button>
           </div>
+          <div class="notes-calendar" id="notes-calendar" aria-label="Bir güne not yaz"></div>
           <div class="split-items" id="notes-list"></div>
         </aside>
         <div class="split-main" id="notes-main"></div>
@@ -252,6 +253,10 @@
                  placeholder="ör. Sabahları derin çalışmayı severim · Piyon Co. kurucusuyum · Nomad Box: kamp ürünü" />
           <button id="memory-add" class="pill-btn pill-btn-accent" type="button">Ekle</button>
         </div>
+        <div class="memory-tools">
+          <button id="memory-tidy" class="pill-btn" type="button">Hafızayı toparla</button>
+          <span class="settings-text" id="memory-tidy-status">Yapay zekânın öğrendiklerini tekrarsız, çelişkisiz bir listeye indirir. Senin yazdıkların aynen kalır.</span>
+        </div>
         <div class="ai-error memory-error" id="memory-error" hidden></div>
       </div>
       <div class="memory-groups" id="memory-groups"></div>
@@ -283,8 +288,9 @@
         </p>
         <p class="settings-text">
           Tüm veri yalnızca bu bilgisayarda tutulur. İstisnalar, yalnızca siz
-          ayarlarsanız: çevrim içi yapay zekâ (özet, plan, sohbet) ve Piyon
-          Planner bağlantısı (aşağıda).
+          ayarlarsanız: çevrim içi yapay zekâ (özet, plan, sohbet), Piyon
+          Planner bağlantısı ve parolayla şifreli yedeklerin Google Drive'a
+          gönderilmesi (aşağıda).
           Veritabanı <strong>SQLCipher ile şifrelenir</strong> ve bu Windows
           hesabına bağlı bir anahtarla korunur.
         </p>
@@ -338,9 +344,10 @@
       <div class="panel-card">
         <div class="panel-card-header">Piyon Planner <span class="pl-status" id="pl-status"></span></div>
         <p class="settings-text">
-          İki yönlü bağlantı: Planner görevlerin Günlük'te günlerine yerleşir (plan ile gerçekleşen
-          yan yana), yapay zekâ özetlerde planla yapılanı karşılaştırır; sohbetteki ve plandaki
-          önerileri tek tıkla Planner'a eklersin. Eklenen görevler panonun ilk sütununa "piyon-log" etiketiyle düşer.
+          İki yönlü bağlantı: Planner görevlerin Günlük'te günlerine yerleşir; buradan tamamlar, düzenler
+          (açıklama dahil), taşır, silersin. Günün sayfasında Planner'daki odak (pomodoro), alışkanlık ve para
+          kayıtların da görünür. Yapay zekâ özetlerde planla yapılanı karşılaştırır; sohbet Planner'daki her
+          şeyi okur, yapılacak işleri tek tıkla uygulayacağın öneriler olarak getirir.
         </p>
         <div id="pl-off" class="pl-box">
           <ol class="pl-steps">
@@ -356,6 +363,13 @@
         <div id="pl-on" class="ai-form" hidden>
           <label class="ai-field"><span>Hesap</span><span id="pl-account" class="pl-account">—</span></label>
           <label class="ai-field"><span>Pano</span><select id="pl-board" class="ai-input"></select></label>
+          <div id="pl-upgrade" class="pl-upgrade" hidden>
+            <p>
+              Bu bağlantı eski izinlerle kuruldu: görevleri yalnızca okuyup ekleyebiliyor. Görevleri buradan
+              tamamlamak, düzenlemek, silmek; odak, alışkanlık ve para kayıtlarını görmek için yeni izinlerle bağlan.
+            </p>
+            <button id="pl-reconnect" class="pill-btn pill-btn-accent" type="button">Yeni izinlerle bağlan</button>
+          </div>
           <div class="ai-actions">
             <button id="pl-test" class="pill-btn" type="button">Bağlantıyı test et</button>
             <button id="pl-disconnect" class="pill-btn" type="button">Bağlantıyı kes</button>
@@ -373,6 +387,88 @@
             </div>
           </div>
         </details>
+      </div>
+      <div class="panel-card">
+        <div class="panel-card-header">Yedekleme <span class="pl-status" id="bk-status"></span></div>
+        <p class="settings-text bk-intro">
+          Veritabanın bu bilgisayardaki Windows hesabına bağlı bir anahtarla şifreli: bilgisayar bozulur ya da
+          değişirse dosyanın kendisi başka yerde açılamaz. Yedek ise <strong>senin seçtiğin parolayla</strong>
+          şifrelenir; parolayı bilen her bilgisayarda geri yüklenir, Google dahil kimse açamaz.
+          <strong>Parolayı unutursan yedek açılamaz.</strong>
+        </p>
+        <div class="ai-form">
+          <div id="bk-password-form" class="ai-form">
+            <label class="ai-field"><span>Yedek parolası</span><input id="bk-password" class="ai-input" type="password" autocomplete="new-password" placeholder="en az 8 karakter" /></label>
+            <label class="ai-field"><span>Tekrar</span><input id="bk-password2" class="ai-input" type="password" autocomplete="new-password" /></label>
+            <div class="ai-actions">
+              <button id="bk-password-save" class="pill-btn pill-btn-accent" type="button">Parolayı kaydet</button>
+              <span class="settings-text" id="bk-password-note"></span>
+            </div>
+          </div>
+          <div id="bk-password-set" class="ai-actions" hidden>
+            <span class="settings-text">Yedek parolası kayıtlı ✓</span>
+            <button id="bk-password-change" class="pill-btn" type="button">Parolayı değiştir</button>
+          </div>
+          <label class="ai-check"><input id="bk-auto" type="checkbox" /> <span id="bk-auto-label">Her gün kendiliğinden yedekle</span></label>
+          <div class="ai-actions">
+            <button id="bk-run" class="pill-btn pill-btn-accent" type="button">Şimdi yedekle</button>
+            <span class="settings-text" id="bk-last"></span>
+          </div>
+        </div>
+
+        <div class="bk-section">
+          <div class="bk-section-title">Google Drive <span class="pl-status" id="bk-g-status"></span></div>
+          <div id="bk-g-off" class="ai-actions" hidden>
+            <button id="bk-g-connect" class="pill-btn pill-btn-accent" type="button">Google Drive'a bağlan</button>
+            <span class="ai-feedback" id="bk-g-wait" hidden></span>
+          </div>
+          <div id="bk-g-on" class="ai-actions" hidden>
+            <span class="pl-account" id="bk-g-email">—</span>
+            <button id="bk-g-disconnect" class="pill-btn" type="button">Bağlantıyı kes</button>
+          </div>
+          <p class="settings-text bk-small">
+            Piyon Log Drive'ında yalnızca kendi açtığı "Piyon Log Yedekleri" klasörünü görür; başka hiçbir dosyana erişemez.
+            Drive'a giden tek şey parolayla şifreli yedek dosyasıdır.
+          </p>
+          <span class="ai-error" id="bk-g-error" hidden></span>
+          <details class="pl-advanced" id="bk-g-client">
+            <summary>Google istemcisi (bir kerelik kurulum)</summary>
+            <ol class="pl-steps">
+              <li><b>console.cloud.google.com</b> adresinde yeni bir proje aç (ör. "Piyon Log").</li>
+              <li>API'ler ve Hizmetler → Kitaplık: <b>Google Drive API</b>'yi etkinleştir.</li>
+              <li>OAuth izin ekranı: kullanıcı türü <b>Harici</b>, uygulama adı Piyon Log. Sonra <b>Uygulamayı yayınla</b> (Üretim); "Test" durumunda izin 7 günde bir düşer.</li>
+              <li>Kimlik bilgileri → Kimlik bilgisi oluştur → OAuth istemci kimliği → <b>Masaüstü uygulaması</b>.</li>
+              <li>Çıkan istemci kimliğini ve gizli anahtarı aşağıya yapıştır, kaydet; sonra "Google Drive'a bağlan".</li>
+            </ol>
+            <div class="ai-form">
+              <label class="ai-field"><span>İstemci kimliği</span><input id="bk-g-client-id" class="ai-input" type="text" autocomplete="off" placeholder="….apps.googleusercontent.com" /></label>
+              <label class="ai-field"><span>Gizli anahtar</span><input id="bk-g-client-secret" class="ai-input" type="password" autocomplete="off" /></label>
+              <div class="ai-actions"><button id="bk-g-client-save" class="pill-btn" type="button">Kaydet</button></div>
+            </div>
+          </details>
+        </div>
+
+        <div id="bk-pending" class="pl-upgrade bk-pending" hidden>
+          <p id="bk-pending-text"></p>
+          <div class="ai-actions">
+            <button id="bk-restart" class="pill-btn pill-btn-accent" type="button">Şimdi yeniden başlat</button>
+            <button id="bk-cancel" class="pill-btn" type="button">Vazgeç</button>
+          </div>
+        </div>
+        <p class="settings-text bk-small" id="bk-last-restore" hidden></p>
+
+        <details class="pl-advanced bk-restore">
+          <summary>Yedekten geri yükle</summary>
+          <p class="settings-text">
+            Seçtiğin yedek, Piyon Log yeniden başlayınca şimdiki veritabanının yerine geçer. Şimdiki veritabanı
+            silinmez; veri klasöründeki <b>restore</b> klasörüne taşınır. Bu bilgisayarın yedekleme ve Google ayarları korunur.
+          </p>
+          <label class="ai-field"><span>Yedeğin parolası</span><input id="bk-restore-password" class="ai-input" type="password" autocomplete="off" placeholder="boş bırakırsan kayıtlı parola denenir" /></label>
+          <div class="bk-files" id="bk-local"></div>
+          <div class="ai-actions"><button id="bk-drive-list" class="pill-btn" type="button">Drive'daki yedekleri göster</button></div>
+          <div class="bk-files" id="bk-drive"></div>
+        </details>
+        <span class="ai-feedback" id="bk-feedback" hidden></span>
       </div>
       <div class="panel-card">
         <div class="panel-card-header">Görünüm</div>
@@ -403,16 +499,20 @@
 <script src="/http.js"></script>
 <script src="/dates.js"></script>
 <script src="/markdown.js"></script>
+<script src="/html-safe.js"></script>
 <script src="/vendor/toastui/toastui-editor.bundle.js"></script>
 <script src="/editor.js"></script>
 <script src="/cards.js"></script>
+<script src="/task-editor.js"></script>
 <script src="/journal-parts.js"></script>
 <script src="/journal-views.js"></script>
 <script src="/journal-day.js"></script>
 <script src="/journal.js"></script>
+<script src="/notes-calendar.js"></script>
 <script src="/notes.js"></script>
 <script src="/chat.js"></script>
 <script src="/memory.js"></script>
 <script src="/settings.js"></script>
+<script src="/backup.js"></script>
 </body>
 </html>

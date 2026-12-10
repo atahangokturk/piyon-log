@@ -1,8 +1,10 @@
-// Piyon Log - "Sohbet" sayfası: kayıtların, günlüğün ve Planner'ın
+// Piyon Log - "Sohbet" sayfası: kayıtların, günlüğün, notların ve Planner'ın
 // üstünde yapay zekâyla konuşma. Model gerektiğinde geçmişe bakar (gün
-// ayrıntısı, aralık özeti, arama, Planner görevleri) ve görev önerebilir;
-// öneriler kart olarak gelir, "Planner'a ekle" ile tek tıkla eklenir.
-// Sohbetlerden öğrendikleri Hafıza'ya yazılır (bkz. memory.py).
+// ayrıntısı, aralık özeti, arama, notlar, Planner görevleri / odak /
+// alışkanlık / finans). Planner'da değişiklik (görev ekle / düzenle / sil,
+// alışkanlık işaretle, para kaydı) öneri kartı olarak gelir, "Uygula" ile
+// yapılır. Kullanıcının kendisi hakkında söylediklerini Hafıza'ya yazar
+// (bkz. chat.py, memory.py).
 
 const PiyonChat = (() => {
   const { el } = PiyonCards;
@@ -69,21 +71,66 @@ const PiyonChat = (() => {
 
   // --- mesajlar ---
 
+  // Öneri kartları: her biri tek tıkla uygulanır; birden fazla bekleyen varsa
+  // "Hepsini uygula" da çıkar (silme önerileri tek tek onay istediği için hariç).
   function proposals(message) {
     const items = (message.extra && message.extra.proposals) || [];
     if (!items.length) return null;
     const box = el("div", "chat-proposals");
-    items.forEach((item, index) => {
-      box.appendChild(
-        PiyonCards.proposal(item, {
-          onAdd: async () => {
-            const res = await PiyonApi.chatProposal(message.id, index);
-            message.extra.proposals = res.proposals;
-          },
-        })
-      );
-    });
+
+    async function apply(index) {
+      const res = await PiyonApi.chatProposal(message.id, index);
+      items.splice(0, items.length, ...res.proposals);
+    }
+
+    function applyAllButton(pending) {
+      const btn = el("button", "pill-btn chat-apply-all", `Hepsini uygula (${pending.length})`);
+      btn.type = "button";
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "uygulanıyor…";
+        let error = "";
+        for (const index of pending) {
+          try {
+            await apply(index);
+          } catch (e) {
+            error = e.message;
+            break;
+          }
+        }
+        draw();
+        if (error) box.prepend(el("div", "chat-error", error));
+      });
+      return btn;
+    }
+
+    function draw() {
+      box.innerHTML = "";
+      const pending = items
+        .map((item, index) => (PiyonCards.proposalApplied(item) || item.kind === "task_delete" ? -1 : index))
+        .filter((index) => index >= 0);
+      if (pending.length > 1) box.appendChild(applyAllButton(pending));
+      items.forEach((item, index) => {
+        box.appendChild(
+          PiyonCards.proposal(item, {
+            onApply: async () => {
+              await apply(index);
+              draw();
+            },
+          })
+        );
+      });
+    }
+
+    draw();
     return box;
+  }
+
+  function memoryNote(message) {
+    if (!(message.extra && message.extra.memory_changed)) return null;
+    const note = el("div", "chat-memory-note");
+    note.appendChild(PiyonCards.linkButton("Hafızaya yazdı →", () => setPage("memory")));
+    return note;
   }
 
   function bubble(message) {
@@ -96,6 +143,8 @@ const PiyonChat = (() => {
       body.textContent = message.content;
     }
     row.appendChild(body);
+    const note = memoryNote(message);
+    if (note) row.appendChild(note);
     const cards = proposals(message);
     if (cards) row.appendChild(cards);
     return row;
@@ -108,7 +157,7 @@ const PiyonChat = (() => {
       el(
         "div",
         "chat-welcome-text",
-        "Kayıtlarına, günlüğüne, notlarına ve Piyon Planner görevlerine bakarak cevap verir; seni Hafıza'dan tanır. Plan isteyebilir, görev önerisini tek tıkla Planner'a ekleyebilirsin."
+        "Kayıtlarına, günlüğüne, notlarına ve Piyon Planner'ına bakarak cevap verir; seni Hafıza'dan tanır, kendin hakkında söylediklerini hatırlar. Plan isteyebilir, görev ekletip düzenletebilir, alışkanlık ya da harcama kaydettirebilirsin: her değişiklik önce kart olarak gelir, \"Uygula\" deyince yapılır."
       )
     );
     if (!st.aiConfigured) {

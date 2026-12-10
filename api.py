@@ -21,16 +21,19 @@ from datetime import date
 
 import ai
 import ai_client
+import backup
 import chat
 import collector
 import config
 import db
 import digest
+import gdrive
 import journal
 import memory
 import message_sources
 import notes
 import planner
+import planner_life
 
 
 class BadRequest(Exception):
@@ -76,7 +79,7 @@ class Raw:
 
 
 # Kullanıcıya gösterilecek hatalar: {"ok": false, "error": str(e)}
-USER_ERRORS = (ai_client.AiError, planner.PlannerError, ValueError)
+USER_ERRORS = (ai_client.AiError, planner.PlannerError, backup.BackupError, gdrive.DriveError, ValueError)
 
 GET_ROUTES: dict = {}
 POST_ROUTES: dict = {}
@@ -102,16 +105,18 @@ def _today() -> str:
     return date.today().isoformat()
 
 
-# Masaüstü uygulaması (piyon_log.py) pencereyi gösterme ve uygulamadan
-# düzgünce çıkma işlevlerini kaydeder: ikinci kez başlatılan kopya pencereyi
-# böyle açar; yeni sürüm kurulmadan önce çalışan kopya böyle kapatılır
-# (açık oturum veritabanına yazılarak).
-_desktop = {"show": None, "quit": None}
+# Masaüstü uygulaması (piyon_log.py) pencereyi gösterme, uygulamadan
+# düzgünce çıkma ve yeniden başlama işlevlerini kaydeder: ikinci kez
+# başlatılan kopya pencereyi böyle açar; yeni sürüm kurulmadan önce çalışan
+# kopya böyle kapatılır (açık oturum veritabanına yazılarak); geri yüklenen
+# yedek yeniden başlayınca uygulanır.
+_desktop = {"show": None, "quit": None, "restart": None}
 
 
-def set_desktop_handlers(show=None, quit=None):
+def set_desktop_handlers(show=None, quit=None, restart=None):
     _desktop["show"] = show
     _desktop["quit"] = quit
+    _desktop["restart"] = restart
 
 
 # --- günün kayıtları ---
@@ -246,6 +251,15 @@ def quit_app(_req: Request):
     return {"ok": True}
 
 
+@post("/api/app/restart")
+def restart_app(_req: Request):
+    """Uygulamayı kapatıp yeniden açar (hazırlanan geri yükleme böyle uygulanır)."""
+    if _desktop["restart"] is None:
+        raise ValueError("Yeniden başlatma yalnızca masaüstü uygulamasında çalışır; Piyon Log'u kapatıp yeniden aç.")
+    threading.Timer(0.3, _desktop["restart"]).start()
+    return {"ok": True}
+
+
 # --- yapay zekâ: ayarlar ve özetler ---
 
 
@@ -370,7 +384,7 @@ def planner_callback(req: Request):
     else:
         page = _callback_page(
             "Piyon Planner bağlandı",
-            f"Piyon Log artık {account} hesabındaki görevlerini görebilir ve yeni görev ekleyebilir. "
+            f"Piyon Log artık {account} hesabındaki görevlerin, alışkanlıkların, odak kayıtların ve finansınla çalışabilir. "
             "Bu sekmeyi kapatıp Piyon Log'a dönebilirsin.",
             ok=True,
         )
@@ -416,6 +430,51 @@ def create_planner_task(req: Request):
     due = req.need_date("due_date") if req.body.get("due_date") else None
     task = planner.create_task(str(req.need("title")), due, str(req.body.get("description", "")))
     return {"ok": True, "task": task}
+
+
+@get("/api/planner/task")
+def get_planner_task(req: Request):
+    """Görev düzenleyici için: açıklamanın tam HTML'i ve panonun sütunları."""
+    task = planner.get_task(str(req.q("id") or ""))
+    return {"task": task, "columns": planner.columns(), "full_access": planner.load_config().full_access}
+
+
+@post("/api/planner/task/update")
+def update_planner_task(req: Request):
+    fields = req.need("fields")
+    if not isinstance(fields, dict):
+        raise BadRequest("fields")
+    return {"ok": True, "task": planner.update_task(str(req.need("id")), fields)}
+
+
+@post("/api/planner/task/delete")
+def delete_planner_task(req: Request):
+    planner.delete_task(str(req.need("id")))
+    return {"ok": True}
+
+
+@post("/api/planner/habit")
+def log_planner_habit(req: Request):
+    result = planner_life.log_habit(str(req.need("habit_id")), req.need_date("date"), bool(req.need("done")))
+    return {"ok": True, "log": result}
+
+
+@post("/api/planner/money")
+def add_planner_money(req: Request):
+    tx = planner_life.add_transaction(
+        str(req.need("type")),
+        req.need("amount"),
+        req.need_date("date"),
+        str(req.body.get("category", "")),
+        str(req.body.get("description", "")),
+    )
+    return {"ok": True, "transaction": tx}
+
+
+@post("/api/planner/money/delete")
+def delete_planner_money(req: Request):
+    planner_life.delete_transaction(str(req.need("id")))
+    return {"ok": True}
 
 
 # --- notlar ---
@@ -479,6 +538,13 @@ def delete_memory(req: Request):
     return {"ok": True, **memory.list_facts()}
 
 
+@post("/api/memory/tidy")
+def tidy_memory(_req: Request):
+    """Yapay zekânın öğrendiği maddeleri tekrarsız bir listeye toparlar (kullanıcının yazdıkları kalır)."""
+    result = memory.tidy()
+    return {"ok": True, "tidy": result, **memory.list_facts()}
+
+
 # --- sohbet ---
 
 
@@ -510,4 +576,68 @@ def chat_delete(req: Request):
 
 @post("/api/chat/proposal")
 def chat_proposal(req: Request):
-    return {"ok": True, **chat.add_proposal_to_planner(req.need_int("message_id"), req.need_int("index"))}
+    """Sohbetteki bir öneriyi uygular: görev ekle / düzenle / sil, alışkanlık, para kaydı."""
+    return {"ok": True, **chat.apply_proposal(req.need_int("message_id"), req.need_int("index"))}
+
+
+# --- yedekleme ve Google Drive ---
+
+
+@get("/api/backup")
+def backup_status(_req: Request):
+    return backup.status()
+
+
+@post("/api/backup/password")
+def backup_password(req: Request):
+    backup.set_password(str(req.need("password")))
+    return {"ok": True, **backup.status()}
+
+
+@post("/api/backup/options")
+def backup_options(req: Request):
+    backup.set_auto(bool(req.body.get("auto")))
+    return {"ok": True, **backup.status()}
+
+
+@post("/api/backup/run")
+def backup_run(_req: Request):
+    return {"ok": True, **backup.create_backup()}
+
+
+@get("/api/backup/drive")
+def backup_drive_files(_req: Request):
+    return {"files": backup.list_drive()}
+
+
+@post("/api/backup/restore")
+def backup_restore(req: Request):
+    """Seçilen yedeği (yerel ya da Drive) bir sonraki açılışta yerine konacak şekilde hazırlar."""
+    body = req.body
+    backup.stage_restore(str(body.get("password") or ""), str(body.get("name") or ""), str(body.get("drive_id") or ""))
+    return {"ok": True, **backup.status()}
+
+
+@post("/api/backup/restore/cancel")
+def backup_restore_cancel(_req: Request):
+    backup.cancel_restore()
+    return {"ok": True, **backup.status()}
+
+
+@post("/api/google/client")
+def google_client(req: Request):
+    gdrive.save_client(str(req.body.get("client_id", "")), str(req.body.get("client_secret", "")))
+    return {"ok": True, **backup.status()}
+
+
+@post("/api/google/connect")
+def google_connect(_req: Request):
+    """"Google Drive'a bağlan": izin sayfasını varsayılan tarayıcıda açar."""
+    gdrive.start_connect()
+    return {"ok": True, **backup.status()}
+
+
+@post("/api/google/disconnect")
+def google_disconnect(_req: Request):
+    gdrive.disconnect()
+    return {"ok": True, **backup.status()}
