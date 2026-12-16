@@ -10,7 +10,7 @@
 ;   "C:\Program Files\Inno Setup 7\ISCC.exe" PiyonLogSetup.iss
 
 #define MyAppName "Piyon Log"
-#define MyAppVersion "1.6.0"
+#define MyAppVersion "1.7.0"
 #define MyAppExeName "PiyonLog.exe"
 #define MyAppPublisher "Piyon Co."
 

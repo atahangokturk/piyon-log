@@ -136,11 +136,13 @@
             <span class="now-title" id="now-title"></span>
             <span class="now-timer" id="now-timer">00:00</span>
           </div>
+          <div class="hp-focus-bar" id="home-focus-bar" hidden></div>
           <div class="log" id="log">
             <div class="log-empty" id="log-empty">Henüz kayıt yok. Piyon Log çalıştığında oturumların ve yazdıkların burada kart kart akacak.</div>
           </div>
         </div>
         <div class="side-col">
+          <div class="side-card hp-card" id="home-planner-card" hidden></div>
           <div class="side-card">
             <div class="side-card-header">En Çok Uygulama</div>
             <div class="chart" id="app-chart"></div>
@@ -171,6 +173,7 @@
         </div>
         <div class="heatmap" id="heatmap"></div>
       </div>
+      <div id="analytics-planner-root"></div>
       <div class="panel-card">
         <div class="panel-card-header">Uygulamalar — tüm zamanlar</div>
         <div class="log" id="apps-log">
@@ -507,6 +510,9 @@
 <script src="/editor.js"></script>
 <script src="/cards.js"></script>
 <script src="/task-editor.js"></script>
+<script src="/day-close.js"></script>
+<script src="/home-planner.js"></script>
+<script src="/analytics-planner.js"></script>
 <script src="/journal-parts.js"></script>
 <script src="/journal-views.js"></script>
 <script src="/journal-day.js"></script>

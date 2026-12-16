@@ -211,7 +211,14 @@ const PiyonJournalParts = (() => {
 
   function dayTasks(day, ctx) {
     const box = el("div", "jr-planner");
-    box.appendChild(el("div", "jr-sub", "☐ Piyon Planner"));
+    const subRow = el("div", "jr-sub hp-jr-head");
+    subRow.appendChild(el("span", "", "☐ Piyon Planner"));
+    if (!day.is_future && ctx.aiConfigured && ctx.plannerConnected) {
+      subRow.appendChild(
+        PiyonCards.linkButton("🌙 günü kapat", () => PiyonDayClose.open(day.date, { onChanged: ctx.reload }))
+      );
+    }
+    box.appendChild(subRow);
     const hint = plannerHint(ctx);
     if (hint) {
       box.appendChild(hint);

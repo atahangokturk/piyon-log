@@ -146,6 +146,14 @@ const PiyonApi = (() => {
     logPlannerHabit: (habitId, date, done) => post("/api/planner/habit", { habit_id: habitId, date, done }),
     addPlannerMoney: (body) => post("/api/planner/money", body).then((d) => d.transaction),
     deletePlannerMoney: (id) => post("/api/planner/money/delete", { id }),
+    plannerToday: (date) => get("/api/planner/today", date ? { date } : null),
+    startPlannerFocus: (body) => post("/api/planner/focus/start", body),
+    pausePlannerFocus: (paused) => post("/api/planner/focus/pause", paused === undefined ? {} : { paused }),
+    stopPlannerFocus: (complete = false, date = null) =>
+      post("/api/planner/focus/stop", date ? { complete, date } : { complete }),
+    closeDayReview: (date) => post("/api/planner/close-day", { date }),
+    applyCloseDayProposal: (proposal) => post("/api/planner/close-day/apply", { proposal }).then((d) => d.proposal),
+    analyticsPlanner: (days = 14) => get("/api/analytics/planner", { days }),
 
     // notlar
     notes: (q) => get("/api/notes", q ? { q } : null).then((d) => d.notes),

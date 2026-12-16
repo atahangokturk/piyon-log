@@ -110,6 +110,8 @@ const PiyonFind = (() => {
   }
 
   function searchRoots() {
+    const dayClose = document.querySelector(".dc-backdrop:not([hidden]) .dc-body");
+    if (dayClose) return [dayClose];
     const drawer = document.querySelector(".drawer:not([hidden]) .drawer-body");
     if (drawer) return [drawer];
     const modal = document.querySelector(".te-modal:not([hidden])");

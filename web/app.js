@@ -831,6 +831,7 @@ function goToDate(dateStr) {
   state.lastRenderKey = "";
   clearContainer(el.log);
   poll();
+  if (window.PiyonHomePlanner) PiyonHomePlanner.load(state.currentDate);
 }
 
 function addDays(dateStr, days) {
@@ -1058,10 +1059,13 @@ function showPageSection(id) {
 }
 
 function renderBaseView() {
-  if (state.page === "home") poll();
-  else if (state.page === "analytics") {
+  if (state.page === "home") {
+    poll();
+    if (window.PiyonHomePlanner) PiyonHomePlanner.load(state.currentDate);
+  } else if (state.page === "analytics") {
     loadHeatmap();
     loadAppSummary();
+    if (window.PiyonAnalyticsPlanner) PiyonAnalyticsPlanner.load();
   } else if (state.page === "projects") {
     loadProjectKeywords();
     loadProjectSummary();

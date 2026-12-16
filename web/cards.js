@@ -230,6 +230,7 @@ const PiyonCards = (() => {
     task_delete: { label: "✕ Görevi sil", action: "Sil", busy: "siliniyor…", done: "Silindi ✓", confirm: true },
     habit_log: { label: "✓ Alışkanlık", action: "Uygula", busy: "işaretleniyor…", done: "İşaretlendi ✓" },
     money_add: { label: "₺ Para kaydı", action: "Kaydet", busy: "kaydediliyor…", done: "Kaydedildi ✓" },
+    focus_start: { label: "🍅 Pomodoro", action: "Başlat", busy: "başlatılıyor…", done: "Başlatıldı ✓" },
   };
 
   function proposalApplied(item) {

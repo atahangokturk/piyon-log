@@ -707,18 +707,20 @@ def get_day_overviews(start: str, end: str) -> dict:
             SELECT substr(start_ts, 1, 10) AS gun,
                    SUM(duration_s),
                    COUNT(*),
+                   SUM(CASE WHEN duration_s >= ? THEN duration_s ELSE 0 END),
                    SUM(CASE WHEN duration_s >= ? THEN duration_s ELSE 0 END)
             FROM sessions
             WHERE substr(start_ts, 1, 10) BETWEEN ? AND ?
             GROUP BY gun
             """,
-            (config.FOCUS_MIN_SESSION_S, start, end),
+            (config.FOCUS_MIN_SESSION_S, config.DEEP_WORK_MIN_SESSION_S, start, end),
         )
         days = {
             row[0]: {
                 "total_seconds": row[1],
                 "session_count": row[2],
                 "focus_seconds": row[3],
+                "deep_work_seconds": row[4],
                 "top_project": None,
             }
             for row in cur.fetchall()

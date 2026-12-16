@@ -70,9 +70,14 @@ def _get(path: str, start: str, end: str):
 # --- okuma ---
 
 
-def focus_between(start: str, end: str) -> dict:
+def focus_between(start: str, end: str, *, fresh: bool = False) -> dict:
     """{"days": {tarih: {sessions, completed_sessions, minutes, task_sessions}}, "active": {...}|None}"""
-    data = _get("/app/focus", start, end) or {}
+    if fresh:
+        cfg = _cfg()
+        s, e = _range(start, end)
+        data = planner._request(cfg, "GET", "/app/focus", params={"boardId": cfg.effective_board_id, "from": s, "to": e}) or {}
+    else:
+        data = _get("/app/focus", start, end) or {}
     days = {
         d["date"]: {
             "sessions": d.get("sessions", 0),
@@ -172,6 +177,67 @@ def day_extras(start: str, end: str) -> dict:
 
 
 # --- yazma ---
+
+
+_FOCUS_MODES = ("pomo", "shortBreak", "longBreak")
+
+
+def _focus_request(method: str, path: str, body: dict) -> dict:
+    cfg = _cfg()
+    try:
+        result = planner._request(cfg, method, path, json=body) or {}
+    except PlannerError as e:
+        if "404" in str(e) or "bulunamadı" in str(e).lower():
+            raise PlannerError(
+                "Piyon Planner sunucusu henüz uzaktan pomodoro başlatmayı desteklemiyor; "
+                "piyon-api güncellendiğinde hemen çalışacaktır."
+            ) from None
+        raise
+    clear_cache()
+    return result
+
+
+def start_focus(
+    task_id: str | None = None,
+    task_title: str = "",
+    mode: str = "pomo",
+    duration: int = 25,
+) -> dict:
+    """Piyon Planner üzerinde canlı bir Pomodoro / mola sayacı başlatır.
+    Planner web ve mobil uygulamalarla anında senkron olur, bitişte bildirim gider."""
+    cfg = _cfg()
+    if mode not in _FOCUS_MODES:
+        mode = "pomo"
+    try:
+        dur = max(1, min(180, int(duration)))
+    except (TypeError, ValueError):
+        dur = 25
+    payload = {
+        "boardId": cfg.effective_board_id,
+        "taskId": (str(task_id).strip() or None) if task_id else None,
+        "taskTitle": str(task_title or "").strip()[:200],
+        "mode": mode,
+        "duration": dur,
+    }
+    return _focus_request("POST", "/app/focus/start", payload)
+
+
+def pause_focus(paused: bool | None = None) -> dict:
+    """Çalışan Pomodoro'yu duraklatır ya da devam ettirir."""
+    payload = {} if paused is None else {"paused": bool(paused)}
+    return _focus_request("POST", "/app/focus/pause", payload)
+
+
+def stop_focus(complete: bool = False, day: str | None = None) -> dict:
+    """Çalışan Pomodoro'yu sonlandırır; complete=True ise seansı Planner odak kaydına işler."""
+    cfg = _cfg()
+    day_str = date.fromisoformat(day).isoformat() if day else date.today().isoformat()
+    payload = {
+        "boardId": cfg.effective_board_id,
+        "complete": bool(complete),
+        "date": day_str,
+    }
+    return _focus_request("POST", "/app/focus/stop", payload)
 
 
 def log_habit(habit_id: str, day: str, done: bool) -> dict:

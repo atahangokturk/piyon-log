@@ -34,6 +34,7 @@ import memory
 import message_sources
 import notes
 import planner
+import planner_bridge
 import planner_life
 
 
@@ -489,6 +490,57 @@ def add_planner_money(req: Request):
 def delete_planner_money(req: Request):
     planner_life.delete_transaction(str(req.need("id")))
     return {"ok": True}
+
+
+@get("/api/planner/today")
+def planner_today(req: Request):
+    """Bugün sayfasındaki canlı Planner pusulası (görev + süre + alışkanlık + aktif pomodoro)."""
+    return planner_bridge.today_compass(req.q("date") or None)
+
+
+@post("/api/planner/focus/start")
+def start_planner_focus(req: Request):
+    res = planner_life.start_focus(
+        req.body.get("task_id"),
+        str(req.body.get("task_title") or ""),
+        str(req.body.get("mode") or "pomo"),
+        req.body.get("duration") or 25,
+    )
+    return {"ok": True, **res}
+
+
+@post("/api/planner/focus/pause")
+def pause_planner_focus(req: Request):
+    paused = req.body.get("paused") if "paused" in req.body else None
+    res = planner_life.pause_focus(paused)
+    return {"ok": True, **res}
+
+
+@post("/api/planner/focus/stop")
+def stop_planner_focus(req: Request):
+    day = req.need_date("date") if req.body.get("date") else None
+    res = planner_life.stop_focus(bool(req.body.get("complete")), day)
+    return {"ok": True, **res}
+
+
+@post("/api/planner/close-day")
+def close_day_review(req: Request):
+    """Günü Kapat: günün kayıtları ile Planner görev/alışkanlıklarını karşılaştırıp öneri çıkarır."""
+    return {"ok": True, **planner_bridge.close_day_review(req.need_date("date"))}
+
+
+@post("/api/planner/close-day/apply")
+def apply_close_day(req: Request):
+    return {"ok": True, "proposal": planner_bridge.apply_proposal(req.need("proposal"))}
+
+
+@get("/api/analytics/planner")
+def analytics_planner(req: Request):
+    try:
+        days = int(req.q("days", 14))
+    except (TypeError, ValueError):
+        days = 14
+    return planner_bridge.plan_analytics(days)
 
 
 # --- notlar ---

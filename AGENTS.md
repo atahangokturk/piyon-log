@@ -59,7 +59,8 @@ veriye dokunmadan).
 | `chat.py` | sohbet: araçlar (gün, aralık, arama, notlar, Planner görev / odak / alışkanlık / finans, `hafiza_kaydet`), uygulanabilir öneriler (`apply_proposal`), oturumlar; hangi aracın verileceği ayarlara bağlı (`_available_tools`) |
 | `memory.py` | hafıza: kategorili kısa bilgiler; özet/sohbetten öğrenme, sohbetten anında yazma (`remember`), toparlama (`tidy`); `elle` olanlara dokunmaz |
 | `planner.py` | Piyon Planner: tek tıkla bağlanma (tarayıcıda onay, PKCE, `basic`/`full` izin), görev okuma / ekleme / düzenleme / silme, açıklama HTML <-> düz metin, 60 sn önbellek |
-| `planner_life.py` | Planner'daki odak (pomodoro), alışkanlık ve finans: okuma, günlük için gün gün özet (`day_extras`), alışkanlık işaretleme, gelir-gider; yalnızca `full` izinle |
+| `planner_life.py` | Planner'daki odak (pomodoro başlat/duraklat/bitir), alışkanlık ve finans: okuma, günlük için gün gün özet (`day_extras`), alışkanlık işaretleme, gelir-gider; yalnızca `full` izinle |
+| `planner_bridge.py` | Log × Planner köprüsü: Bugün canlı pusulası (görev başına gerçek çalışma süresi), "Günü Kapat" akıllı senkron önerileri ve Analitik "Plan ↔ Gerçekleşen" / alışkanlık–odak korelasyonu |
 | `backup.py` | parolalı yedek (SQLCipher export), yerelde son 10, otomatik günlük yedek (`AutoBackup`), iki adımlı geri yükleme (hazırla -> açılışta uygula, eski DB `data/restore`'a taşınır) |
 | `gdrive.py` | Google Drive: OAuth masaüstü + PKCE (rastgele portta tek kullanımlık geri dönüş), `drive.file` izni, yükleme / liste / indirme / eskileri çöpe |
 | `notes.py` | serbest notlar + günlük notları tek, aranabilir liste |
@@ -87,6 +88,9 @@ Panel (`web/`, framework'süz düz JS; `index.html`'deki sırayla yüklenir):
 | `settings.js` | Ayarlar: yapay zekâ sağlayıcısı, günlük yazısı kaynakları, Piyon Planner bağlantısı |
 | `backup.js` | Ayarlar → Yedekleme: parola, şimdi yedekle, Google Drive bağlantısı, geri yükleme |
 | `find.js` | Sayfa içi arama (`Ctrl+F`): tüm sayfalarda ve gün çekmecesinde Türkçe duyarlı anlık vurgulama |
+| `home-planner.js` | Bugün sayfası canlı Planner pusulası, görev başına gerçekleşen süre ve iki yönlü Pomodoro sayacı |
+| `day-close.js` | "Günü Kapat" penceresi: günün kayıtlarıyla Planner görev/alışkanlıklarını karşılaştıran tek tıkla "Uygula" kartları |
+| `analytics-planner.js` | Analitik'te "Plan ↔ Gerçekleşen" (14 gün), kör noktalar ve alışkanlık–odak korelasyonu (30 gün) |
 | `vendor/toastui/` | Toast UI Editor 3.2.3 (MIT) paketi; nasıl üretildiği `README.md`'de |
 
 ## Kurallar
@@ -199,3 +203,10 @@ yazılır); daha eskisi tepsiden "Çık" ile kapatılmalıdır.
   çağrısı sırasında kilidi bloke etmeme, açık istekte her zaman kaydetme.
   Masaüstü penceresinde metin seçimi (`text_select=True`) ve tüm
   sayfalarda Türkçe uyumlu `Ctrl+F` sayfa içi arama (`web/find.js`).
+- 1.7: Piyon Log × Piyon Planner tam entegrasyonu: iki yönlü canlı Pomodoro
+  kontrolü (Piyon Log'dan görev seçip başlatma, duraklat/devam, bitir/iptal;
+  Planner web/mobil ve bildirimle senkron + sohbette `pomodoro_oner`), Bugün
+  sayfasında canlı Planner pusulası ve görev başına otomatik eşleşen çalışma
+  süresi, "Günü Kapat" akıllı Plan ↔ Gerçekleşen senkronu ("Uygula" /
+  "Hepsini uygula") ve Analitik'te Plan ↔ Gerçekleşen + kör noktalar +
+  alışkanlık–odak korelasyonu.

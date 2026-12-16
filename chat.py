@@ -236,6 +236,17 @@ _TOOL_SPECS = {
         },
         ["tur", "tutar", "tarih"],
     ),
+    "pomodoro_oner": _tool(
+        "pomodoro_oner",
+        "Piyon Planner'da (web, mobil ve Piyon Log senkron) bir Pomodoro odak seansı ya da mola başlatmayı ÖNERİR.",
+        {
+            "gorev_id": {"type": "string", "description": "Varsa bağlı Planner görevinin kimliği"},
+            "baslik": {"type": "string", "description": "Odaklanılacak işin kısa adı (görev yoksa)"},
+            "sure": {"type": "integer", "description": "Dakika (varsayılan 25, en fazla 180)"},
+            "mod": {"type": "string", "enum": ["pomo", "shortBreak", "longBreak"]},
+        },
+        [],
+    ),
 }
 
 
@@ -262,7 +273,7 @@ def _available_tools(access: _Access) -> list:
             names.append("gorev_detayi")
     if access.planner_full:
         names += ["odak_kayitlari", "aliskanliklar", "gorev_degistir_oner", "gorev_sil_oner"]
-        names += ["aliskanlik_isaretle_oner", "para_islemi_oner"]
+        names += ["aliskanlik_isaretle_oner", "para_islemi_oner", "pomodoro_oner"]
         if access.text:
             names.append("finans")
     return [_TOOL_SPECS[n] for n in names]
@@ -592,6 +603,36 @@ def _tool_para_oner(args: dict, ctx: "_Turn") -> str:
     return "Öneri kullanıcıya 'Uygula' düğmesiyle gösterildi; henüz kaydedilmedi."
 
 
+def _tool_pomodoro_oner(args: dict, ctx: "_Turn") -> str:
+    mode = str(args.get("mod") or "pomo")
+    if mode not in ("pomo", "shortBreak", "longBreak"):
+        mode = "pomo"
+    try:
+        dur = max(1, min(180, int(args.get("sure") or (25 if mode == "pomo" else 5 if mode == "shortBreak" else 15))))
+    except (TypeError, ValueError):
+        dur = 25
+    task_id = str(args.get("gorev_id") or "").strip() or None
+    title = str(args.get("baslik") or "").strip()[:200]
+    if task_id and not title:
+        try:
+            title = planner.get_task(task_id).get("title") or ""
+        except PlannerError:
+            task_id = None
+    mode_label = {"pomo": "Pomodoro", "shortBreak": "Kısa mola", "longBreak": "Uzun mola"}[mode]
+    label = f"{dur} dk {mode_label}" + (f": “{title}”" if title else "")
+    ctx.proposals.append({
+        "kind": "focus_start",
+        "task_id": task_id,
+        "task_title": title,
+        "mode": mode,
+        "duration": dur,
+        "summary": label,
+        "reason": "",
+        "applied": False,
+    })
+    return "Pomodoro önerisi kullanıcıya 'Başlat' düğmesiyle gösterildi; henüz başlatılmadı."
+
+
 _TOOL_HANDLERS = {
     "gun_detayi": _tool_gun_detayi,
     "aralik_ozeti": _tool_aralik_ozeti,
@@ -609,6 +650,7 @@ _TOOL_HANDLERS = {
     "gorev_sil_oner": _tool_gorev_sil_oner,
     "aliskanlik_isaretle_oner": _tool_aliskanlik_oner,
     "para_islemi_oner": _tool_para_oner,
+    "pomodoro_oner": _tool_pomodoro_oner,
 }
 
 
@@ -971,6 +1013,13 @@ def _apply(item: dict):
     elif kind == "money_add":
         tx = planner_life.add_transaction(item["type"], item["amount"], item["date"], item.get("category", ""), item.get("description", ""))
         item["tx_id"] = (tx or {}).get("id")
+    elif kind == "focus_start":
+        planner_life.start_focus(
+            item.get("task_id"),
+            item.get("task_title") or "",
+            item.get("mode") or "pomo",
+            int(item.get("duration") or 25),
+        )
     else:
         raise AiError("Bilinmeyen öneri türü.")
     item["applied"] = True
