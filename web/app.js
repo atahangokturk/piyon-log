@@ -1119,6 +1119,7 @@ function setPage(page) {
   el.reportActions.style.visibility = isHome ? "visible" : "hidden";
   if (isHome) loadDailyMetrics().then(renderBaseView);
   else renderBaseView();
+  if (window.PiyonFind && PiyonFind.isOpen()) PiyonFind.refresh();
 }
 
 document.querySelectorAll(".sidebar-item").forEach((btn) => {

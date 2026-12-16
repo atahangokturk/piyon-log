@@ -106,11 +106,44 @@ class PiyonLogHandler(BaseHTTPRequestHandler):
         except api.USER_ERRORS as e:
             result = {"ok": False, "error": str(e)}
 
-        if isinstance(result, api.Raw):
+        if isinstance(result, api.Stream):
+            self._write_stream(result.events)
+        elif isinstance(result, api.Raw):
             self._write(200, result.body, result.content_type, result.headers)
         else:
             body = json.dumps(result, ensure_ascii=False, default=str).encode("utf-8")
             self._write(200, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
+
+    def _write_stream(self, events):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def emit(payload: dict):
+            chunk = f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n".encode("utf-8")
+            self.wfile.write(chunk)
+            self.wfile.flush()
+
+        try:
+            for event in events:
+                emit(event)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass  # tarayıcı bağlantıyı kapattı; aşağıda generator kapanınca üst istek de kesilir
+        except api.USER_ERRORS as e:
+            try:
+                emit({"type": "error", "error": str(e)})
+            except OSError:
+                pass
+        except Exception as e:
+            try:
+                emit({"type": "error", "error": f"Beklenmeyen hata: {e}"})
+            except OSError:
+                pass
+        finally:
+            if hasattr(events, "close"):
+                events.close()
 
     def _is_trusted(self) -> bool:
         if self.headers.get("Host") not in _ALLOWED_HOSTS:

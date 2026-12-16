@@ -129,7 +129,7 @@ const PiyonCards = (() => {
       c.actions.appendChild(
         linkButton("yeniden oluştur", (btn) => {
           if (edited && o.confirmIfEdited && !confirm(o.confirmIfEdited)) return;
-          o.onRegenerate(btn, c.error);
+          o.onRegenerate(btn, c.error, c.body);
         })
       );
     }
@@ -143,7 +143,7 @@ const PiyonCards = (() => {
     btn.type = "button";
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      onRun(btn, c.error);
+      onRun(btn, c.error, c.body);
     });
     c.body.appendChild(btn);
     if (hint) c.body.appendChild(el("div", "pc-sub", hint));

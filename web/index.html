@@ -62,6 +62,9 @@
             <span class="dot"></span>
             <span id="status-text">bağlanıyor…</span>
           </div>
+          <button id="find-btn" class="date-nav-btn" type="button" title="Sayfada ara (Ctrl+F)" aria-label="Sayfada ara">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </button>
           <button id="refresh-btn" class="date-nav-btn" type="button" title="Sayfayı yenile (F5)" aria-label="Yenile">⟳</button>
           <button id="theme-toggle" class="date-nav-btn" type="button" title="Açık/koyu tema" aria-label="Tema değiştir">
             <svg id="theme-icon-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -249,8 +252,8 @@
         </p>
         <div class="memory-add">
           <select id="memory-category" class="ai-input"></select>
-          <input id="memory-text" class="ai-input" type="text" maxlength="300" autocomplete="off"
-                 placeholder="ör. Sabahları derin çalışmayı severim · Piyon Co. kurucusuyum · Nomad Box: kamp ürünü" />
+          <input id="memory-text" class="ai-input" type="text" autocomplete="off"
+                 placeholder="ör. Sabahları derin çalışmayı severim · Uzun metin yapıştırırsan otomatik maddelere bölünür" />
           <button id="memory-add" class="pill-btn pill-btn-accent" type="button">Ekle</button>
         </div>
         <div class="memory-tools">
@@ -514,5 +517,6 @@
 <script src="/memory.js"></script>
 <script src="/settings.js"></script>
 <script src="/backup.js"></script>
+<script src="/find.js"></script>
 </body>
 </html>

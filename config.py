@@ -20,7 +20,7 @@ else:
 
 DB_PATH = APP_DIR / "data" / "log.db"
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 REPORTS_DIR = APP_DIR / "reports"
 
 # --- Metin toplanmayacak uygulamalar (birincil koruma) ---
@@ -97,6 +97,7 @@ CAPTURE_BROWSER_URLS = True
 # Sağlayıcı, model ve API anahtarı buradan değil, panelin "Yapay Zekâ"
 # sayfasından ayarlanır (şifreli veritabanında saklanır). Bkz. ai.py.
 AI_TIMEOUT_S = 120
+AI_LOCAL_TIMEOUT_S = 600  # yerel modeller (Ollama vb.) CPU'da daha uzun sürede yanıt verebilir
 
 # --- Ek özel redaksiyon desenleri (regex string listesi) ---
 CUSTOM_REDACT_PATTERNS: list[str] = []

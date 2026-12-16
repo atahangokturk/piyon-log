@@ -42,12 +42,75 @@ const PiyonHttp = (() => {
     return parse(res);
   }
 
-  return { get, post };
+  async function stream(url, body = {}, onEvent = () => {}) {
+    let res;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch (e) {
+      throw new Error("Panel sunucusuna ulaşılamadı.");
+    }
+    const ctype = (res.headers.get("Content-Type") || "").toLowerCase();
+    if (!res.ok || !ctype.includes("text/event-stream")) {
+      return parse(res);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buf = "";
+    let done = null;
+
+    const handleBlock = (block) => {
+      const lines = block.split(/\r?\n/);
+      const dataLines = [];
+      for (const line of lines) {
+        if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+      }
+      if (!dataLines.length) return;
+      let ev;
+      try {
+        ev = JSON.parse(dataLines.join("\n"));
+      } catch (e) {
+        return;
+      }
+      if (ev.type === "error") throw new Error(ev.error || "Sunucu hatası.");
+      if (ev.type === "done") done = ev;
+      onEvent(ev);
+    };
+
+    try {
+      while (true) {
+        const { value, done: eof } = await reader.read();
+        if (value) buf += decoder.decode(value, { stream: !eof });
+        let sep;
+        while ((sep = buf.search(/\r?\n\r?\n/)) !== -1) {
+          const block = buf.slice(0, sep);
+          buf = buf.slice(sep).replace(/^\r?\n\r?\n/, "");
+          if (block.trim()) handleBlock(block);
+        }
+        if (eof) break;
+      }
+      if (buf.trim()) handleBlock(buf);
+    } catch (e) {
+      try {
+        await reader.cancel();
+      } catch (_) {}
+      throw e;
+    }
+
+    if (!done) throw new Error("Akış tamamlanmadan kesildi.");
+    return done;
+  }
+
+  return { get, post, stream };
 })();
 
 /** Panelin kullandığı uç noktalar (tek yerde; bkz. api.py). */
 const PiyonApi = (() => {
-  const { get, post } = PiyonHttp;
+  const { get, post, stream } = PiyonHttp;
   return {
     // yapay zekâ
     aiConfig: () => get("/api/ai/config"),
@@ -57,6 +120,7 @@ const PiyonApi = (() => {
     messageSources: () => get("/api/ai/sources"),
     // kind: day | week | month (özet) ya da diary (günlük yazısı)
     generateReport: (kind, date) => post("/api/ai/report", { kind, date }).then((d) => d.report),
+    generateReportStream: (kind, date, onEvent) => stream("/api/ai/report/stream", { kind, date }, onEvent).then((d) => d.report),
     editReport: (kind, date, content) => post("/api/ai/report/edit", { kind, date, content }).then((d) => d.report),
     plan: (start) => get("/api/ai/plan", { start }).then((d) => d.plan),
     makePlan: (start) => post("/api/ai/plan", { start }).then((d) => d.plan),
@@ -101,6 +165,7 @@ const PiyonApi = (() => {
     chatSessions: () => get("/api/chat/sessions").then((d) => d.sessions),
     chatMessages: (session) => get("/api/chat/messages", { session }).then((d) => d.messages),
     chatSend: (sessionId, text) => post("/api/chat/send", { session_id: sessionId, text }),
+    chatSendStream: (sessionId, text, onEvent) => stream("/api/chat/stream", { session_id: sessionId, text }, onEvent),
     chatDelete: (sessionId) => post("/api/chat/delete", { session_id: sessionId }),
     chatProposal: (messageId, index) => post("/api/chat/proposal", { message_id: messageId, index }),
 

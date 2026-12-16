@@ -14,10 +14,71 @@ const PiyonJournalParts = (() => {
 
   // --- yapay zekâ metinleri: özet (gün / hafta / ay) ve günlük yazısı ---
 
-  /** Yapay zekâya bir metin yazdırır; bitince sahibini yeniden çizer. */
-  async function generate(kind, date, btn, errorEl, ctx, busyText = "özetleniyor…") {
-    const ok = await PiyonCards.runWith(btn, busyText, () => PiyonApi.generateReport(kind, date), errorEl);
-    if (ok) ctx.reload();
+  /** Yapay zekâya bir metin yazdırır (canlı akışla); bitince sahibini yeniden çizer. */
+  async function generate(kind, date, btn, errorEl, ctx, busyText = "özetleniyor…", bodyEl = null) {
+    let streamBox = null;
+    let savedNodes = null;
+    let statusEl = null;
+    let thinkWrap = null;
+    let thinkBody = null;
+    let outEl = null;
+    let acc = "";
+    let thinkAcc = "";
+
+    if (bodyEl) {
+      savedNodes = Array.from(bodyEl.childNodes);
+      const isEmptyCard = bodyEl.contains(btn);
+      streamBox = el("div", "ai-stream-box");
+      statusEl = el("div", "ai-stream-status", busyText);
+      thinkWrap = el("details", "ai-stream-think");
+      thinkWrap.open = true;
+      thinkWrap.hidden = true;
+      thinkWrap.appendChild(el("summary", "", "Düşünce süreci"));
+      thinkBody = el("pre", "ai-stream-think-body");
+      thinkWrap.appendChild(thinkBody);
+      outEl = el("div", "md-body ai-streaming");
+      outEl.hidden = true;
+      streamBox.append(statusEl, thinkWrap, outEl);
+      if (isEmptyCard) {
+        bodyEl.appendChild(streamBox);
+      } else {
+        bodyEl.innerHTML = "";
+        bodyEl.appendChild(streamBox);
+      }
+    }
+
+    const ok = await PiyonCards.runWith(
+      btn,
+      busyText,
+      () =>
+        PiyonApi.generateReportStream(kind, date, (ev) => {
+          if (!streamBox) return;
+          if (ev.type === "status") {
+            statusEl.hidden = false;
+            statusEl.textContent = ev.text || busyText;
+          } else if (ev.type === "think" && ev.text) {
+            thinkAcc += ev.text;
+            thinkWrap.hidden = false;
+            thinkBody.textContent = thinkAcc;
+            thinkBody.scrollTop = thinkBody.scrollHeight;
+          } else if (ev.type === "delta" && ev.text) {
+            acc += ev.text;
+            statusEl.hidden = true;
+            if (thinkAcc) thinkWrap.open = false;
+            outEl.hidden = false;
+            outEl.innerHTML = PiyonMarkdown.render(acc);
+          }
+        }),
+      errorEl
+    );
+    if (ok) {
+      ctx.reload();
+    } else if (bodyEl && streamBox) {
+      streamBox.remove();
+      if (!bodyEl.childNodes.length && savedNodes) {
+        for (const n of savedNodes) bodyEl.appendChild(n);
+      }
+    }
   }
 
   /**
@@ -26,7 +87,7 @@ const PiyonJournalParts = (() => {
    * kind: day | week | month | diary; o.type kartın tipi ("ai" ya da "diary").
    */
   function summaryCard(kind, date, report, ctx, o = {}) {
-    const run = (btn, errorEl) => generate(kind, date, btn, errorEl, ctx, o.busyText);
+    const run = (btn, errorEl, bodyEl) => generate(kind, date, btn, errorEl, ctx, o.busyText, bodyEl);
     if (report) {
       return PiyonCards.ai(report, {
         type: o.type,

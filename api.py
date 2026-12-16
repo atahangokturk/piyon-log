@@ -16,6 +16,7 @@ import html
 import os
 import threading
 import webbrowser
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -76,6 +77,13 @@ class Raw:
     body: bytes
     content_type: str
     headers: dict = field(default_factory=dict)
+
+
+@dataclass
+class Stream:
+    """Sunucudan tarayıcıya canlı olay akışı (SSE; bkz. ui_server.py)."""
+
+    events: Iterator[dict]
 
 
 # Kullanıcıya gösterilecek hatalar: {"ok": false, "error": str(e)}
@@ -305,6 +313,12 @@ def ai_report(req: Request):
 def generate_ai_report(req: Request):
     """Özet (day / week / month) ya da günlük yazısı (diary) üretir."""
     return {"ok": True, "report": ai.generate(str(req.body.get("kind", "day")), req.need_date("date"))}
+
+
+@post("/api/ai/report/stream")
+def stream_ai_report(req: Request):
+    """Özet ya da günlük yazısını canlı akışla (SSE) üretir."""
+    return Stream(ai.generate_stream(str(req.body.get("kind", "day")), req.need_date("date")))
 
 
 @post("/api/ai/report/edit")
@@ -566,6 +580,12 @@ def chat_messages(req: Request):
 def chat_send(req: Request):
     session_id = req.body.get("session_id")
     return {"ok": True, **chat.send(int(session_id) if session_id else None, str(req.need("text")))}
+
+
+@post("/api/chat/stream")
+def chat_send_stream(req: Request):
+    session_id = req.body.get("session_id")
+    return Stream(chat.send_stream(int(session_id) if session_id else None, str(req.need("text"))))
 
 
 @post("/api/chat/delete")

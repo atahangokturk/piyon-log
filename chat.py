@@ -162,14 +162,29 @@ _TOOL_SPECS = {
     ),
     "hafiza_kaydet": _tool(
         "hafiza_kaydet",
-        "Kullanıcı hakkında kalıcı bir bilgiyi hafızaya HEMEN yazar (kim olduğu, işi, projeleri, tercihleri, "
-        "hedefleri, hayatındaki kişiler). Hafızadaki bir maddeyi düzeltiyorsan yerine_id ver.",
+        "Kullanıcı hakkında bir ya da birden fazla kalıcı bilgiyi TEK seferde hafızaya yazar (kim olduğu, işi, "
+        "projeleri, tercihleri, hedefleri, hayatındaki kişiler). Uzun bir metin ya da birden çok bilgi varsa "
+        "hepsini tek tek tur harcamadan `maddeler` listesiyle toplu gönder; her madde ~250 karakteri geçmesin "
+        "(aşarsa sistem yine otomatik bölüp eksiksiz kaydeder). Var olan bir maddeyi düzeltiyorsan `yerine_id` ver.",
         {
+            "maddeler": {
+                "type": "array",
+                "description": "Toplu kayıt için bilgi listesi (birden fazla madde veya uzun metin için bunu kullan)",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "kategori": {"type": "string", "enum": list(memory.CATEGORIES)},
+                        "bilgi": {"type": "string", "description": "Kısa, üçüncü tekil şahısla yazılmış cümle"},
+                        "yerine_id": {"type": "integer", "description": "Düzeltilen hafıza maddesinin kimliği"},
+                    },
+                    "required": ["kategori", "bilgi"],
+                },
+            },
             "kategori": {"type": "string", "enum": list(memory.CATEGORIES)},
-            "bilgi": {"type": "string", "description": "Tek, kısa, üçüncü tekil şahısla yazılmış cümle"},
+            "bilgi": {"type": "string", "description": "Tek bilgi eklerken kısa cümle (uzunsa otomatik bölünür)"},
             "yerine_id": {"type": "integer", "description": "Düzeltilen hafıza maddesinin kimliği"},
         },
-        ["kategori", "bilgi"],
+        [],
     ),
     "gorev_oner": _tool(
         "gorev_oner",
@@ -236,11 +251,11 @@ class _Access:
 
 
 def _available_tools(access: _Access) -> list:
-    names = ["gun_detayi", "aralik_ozeti", "gecmiste_ara"]
+    # hafiza_kaydet her zaman sunulur: otomatik öğrenme kapalıysa bile kullanıcı
+    # sohbette açıkça "bunu hafızaya kaydet" dediğinde kaydedilebilsin.
+    names = ["gun_detayi", "aralik_ozeti", "gecmiste_ara", "hafiza_kaydet"]
     if access.text:
         names.append("notlar")
-    if access.memory:
-        names.append("hafiza_kaydet")
     if access.planner:
         names += ["planner_gorevleri", "planner_ara", "gorev_oner"]
         if access.text:
@@ -424,13 +439,24 @@ def _tool_finans(args: dict, _ctx: "_Turn") -> str:
 
 
 def _tool_hafiza_kaydet(args: dict, ctx: "_Turn") -> str:
-    replaces = args.get("yerine_id")
-    status = memory.remember(
-        str(args.get("kategori", "")), str(args.get("bilgi", "")), f"{MEMORY_SOURCE}:{ctx.session_id}",
-        int(replaces) if replaces else None,
-    )
-    ctx.memory_changed = True
-    return status
+    items = []
+    raw_list = args.get("maddeler")
+    if isinstance(raw_list, list):
+        items.extend(x for x in raw_list if isinstance(x, dict))
+    if args.get("bilgi") or args.get("content"):
+        items.append(
+            {
+                "kategori": args.get("kategori") or args.get("category") or "diger",
+                "bilgi": args.get("bilgi") or args.get("content"),
+                "yerine_id": args.get("yerine_id") or args.get("replaces_id"),
+            }
+        )
+    if not items:
+        return "Kaydedilecek bilgi verilmedi; `maddeler` listesi ya da `bilgi` alanını doldur."
+    res = memory.remember_many(items, f"{MEMORY_SOURCE}:{ctx.session_id}")
+    if res["added"] or res["updated"]:
+        ctx.memory_changed = True
+    return res["summary"]
 
 
 # --- araçlar: öneriler (kullanıcı "Uygula" deyince yapılır) ---
@@ -629,11 +655,15 @@ Araçlar:
 - Birden çok kaynağı birleştir: ör. bir proje sorulursa kayıtlar (gecmiste_ara) + notlar + Planner görevleri."""
 
 _MEMORY_RULES = """Hafıza:
-- Kullanıcı kendisi hakkında kalıcı bir şey söylediğinde (kim olduğu, işi, projeleri, tercihleri, hedefleri, hayatındaki kişiler) ya da hafızadaki bir bilgiyi düzelttiğinde, yanıt vermeden önce hafiza_kaydet çağır. Düzeltmede yerine_id ver.
-- "Kaydettim", "not ettim", "hatırlayacağım" gibi şeyleri yalnızca hafiza_kaydet çağırdıysan söyle."""
+- Kullanıcı kendisi hakkında kalıcı bir şey söylediğinde (kim olduğu, işi, projeleri, tercihleri, hedefleri, hayatındaki kişiler) ya da hafızadaki bir bilgiyi düzelttiğinde, yanıt vermeden önce `hafiza_kaydet` çağır. Düzeltmede `yerine_id` ver.
+- Kullanıcı uzun bir metin, özgeçmiş ya da birden fazla bilgi verdiğinde hepsini anlamlı kısa maddelere (her biri ~250 karakteri geçmeyecek şekilde) böl ve TEK bir `hafiza_kaydet` çağrısında `maddeler` listesiyle toplu kaydet — ayrı turlar harcama.
+- Karakter sınırı gerekçesiyle kaydetmeyi asla reddetme; bir madde 300 karakteri aşsa bile sistem otomatik parçalayıp eksiksiz kaydeder.
+- "Kaydettim", "not ettim", "hatırlayacağım" gibi şeyleri yalnızca `hafiza_kaydet` çağırdıysan söyle."""
 
 _NO_MEMORY_RULES = """Hafıza:
-- Hafıza öğrenme Ayarlar'da kapalı; hafızaya bir şey yazamazsın. Kullanıcı bir şeyi hatırlamanı isterse bunu ve Hafıza sayfasından kendisinin ekleyebileceğini söyle. "Kaydettim" deme."""
+- Otomatik hafıza öğrenme Ayarlar'da kapalı; kullanıcı istemeden kendiliğinden hafızaya yazma.
+- Ancak kullanıcı açıkça "bunu hafızaya kaydet / unutma / hakkımda bunları bil" derse `hafiza_kaydet` çağırarak isteğini hemen yerine getir. Uzun metinleri anlamlı kısa maddelere bölüp TEK çağrıda `maddeler` listesiyle toplu kaydet; karakter sınırı diye reddetme.
+- "Kaydettim" demeyi yalnızca `hafiza_kaydet` çağırdıysan kullan."""
 
 _PLANNER_RULES = """Piyon Planner'da değişiklik:
 - Görev ekleme / düzenleme / tamamlama / silme, alışkanlık işaretleme ve para kaydı için ilgili *_oner aracını çağır. Bunlar kullanıcıya "Uygula" düğmeli kart olarak görünür; o tıklayınca yapılır.
@@ -676,17 +706,18 @@ def _planner_now(access: _Access, today: str, tomorrow: str) -> list[str]:
     return lines
 
 
-def _system_prompt(access: _Access) -> str:
+def _system_prompt(access: _Access, *, compact: bool = False) -> str:
     now = datetime.now()
     today = now.date().isoformat()
     tomorrow = (now.date() + timedelta(days=1)).isoformat()
+    mem_limit = memory.LOCAL_MAX_PROMPT_CHARS if compact else memory.MAX_PROMPT_CHARS
     lines = [
         "Sen Piyon Log'un içindeki asistansın. Piyon Log, kullanıcının bilgisayarda ne yaptığını kaydeden kişisel, "
         "yerel bir günlüktür; Piyon Planner da onun görev, odak (pomodoro), alışkanlık ve finans uygulamasıdır. "
         "Kullanıcının kayıtlarına, günlüğüne, notlarına ve Planner'ına araçlarla erişirsin.",
         f"Şu an: {today} {ai_context.weekday_name(today)}, saat {now.strftime('%H:%M')}.",
         "",
-        memory.prompt_block(with_ids=access.memory) or "Hafıza: henüz boş.",
+        memory.prompt_block(with_ids=True, max_chars=mem_limit) or "Hafıza: henüz boş.",
         _RULES,
         "",
         _MEMORY_RULES if access.memory else _NO_MEMORY_RULES,
@@ -697,7 +728,7 @@ def _system_prompt(access: _Access) -> str:
     if privacy:
         lines += ["", "Erişim sınırları:", *privacy]
 
-    summaries = ai_context.recent_summaries((now.date() - timedelta(days=1)).isoformat(), 7)
+    summaries = ai_context.recent_summaries((now.date() - timedelta(days=1)).isoformat(), 3 if compact else 7)
     if summaries:
         lines += ["", "Son günlerin özetleri:", *summaries]
     today_ctx = db.get_day_overviews(today, today).get(today)
@@ -735,7 +766,7 @@ def send(session_id: int | None, text: str) -> dict:
     history = db.get_chat_messages(session_id, HISTORY_MESSAGES)
     user_id = db.add_chat_message(session_id, "user", text, None, now)
 
-    messages = [{"role": "system", "content": _system_prompt(access)}]
+    messages = [{"role": "system", "content": _system_prompt(access, compact=cfg.is_local)}]
     messages += [_history_message(m) for m in history]
     messages.append({"role": "user", "content": text})
 
@@ -747,9 +778,132 @@ def send(session_id: int | None, text: str) -> dict:
         extra["memory_changed"] = True
     assistant_id = db.add_chat_message(session_id, "assistant", reply, json.dumps(extra, ensure_ascii=False) if extra else None, _now())
     db.update_chat_session(session_id, _now())
-    memory.learn_async(f"Kullanıcı: {text}\nAsistan: {reply}", f"{MEMORY_SOURCE}:{session_id}")
+    if not turn.memory_changed:
+        memory.learn_async(f"Kullanıcı: {text}\nAsistan: {reply}", f"{MEMORY_SOURCE}:{session_id}")
 
     return {
+        "session_id": session_id,
+        "user": {"id": user_id, "role": "user", "content": text, "created_at": now, "extra": None},
+        "assistant": {"id": assistant_id, "role": "assistant", "content": reply, "created_at": _now(), "extra": extra or None},
+    }
+
+
+def _tool_status(tool_calls: list) -> str:
+    labels = []
+    for call in tool_calls:
+        fn = call.get("function") or {}
+        name = fn.get("name") or ""
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+            if not isinstance(args, dict):
+                args = {}
+        except ValueError:
+            args = {}
+        if name == "gun_detayi" and args.get("tarih"):
+            labels.append(f"{args['tarih']} gününün kaydına bakıyor")
+        elif name == "aralik_ozeti" and args.get("baslangic"):
+            labels.append(f"{args['baslangic']}–{args.get('bitis', '')} özetine bakıyor")
+        elif name == "gecmiste_ara" and args.get("sorgu"):
+            labels.append(f'geçmişte "{str(args["sorgu"])[:30]}" arıyor')
+        elif name == "notlar":
+            labels.append("notlarına bakıyor")
+        elif name == "hafiza_kaydet":
+            maddeler = args.get("maddeler")
+            if isinstance(maddeler, list) and len(maddeler) > 1:
+                labels.append(f"hafızaya {len(maddeler)} bilgi kaydediyor")
+            else:
+                labels.append("hafızaya kaydediyor")
+        elif name.startswith("planner_") or name.endswith("_oner"):
+            labels.append("Piyon Planner'a bakıyor")
+        elif name:
+            labels.append("kayıtlarına bakıyor")
+    unique = list(dict.fromkeys(labels))
+    return (", ".join(unique[:2]) + "…") if unique else "kayıtlarına bakıyor…"
+
+
+def send_stream(session_id: int | None, text: str):
+    """Kullanıcı mesajını kaydeder, asistan yanıtını canlı akışla üretir (SSE olayları)."""
+    text = (text or "").strip()
+    if not text:
+        raise AiError("Boş mesaj gönderilemez.")
+    cfg = ai_client.require_config()
+    access = _Access(cfg)
+
+    now = _now()
+    if not session_id:
+        session_id = db.create_chat_session(text[:TITLE_CHARS], now)
+    history = db.get_chat_messages(session_id, HISTORY_MESSAGES)
+    user_id = db.add_chat_message(session_id, "user", text, None, now)
+
+    messages = [{"role": "system", "content": _system_prompt(access, compact=cfg.is_local)}]
+    messages += [_history_message(m) for m in history]
+    messages.append({"role": "user", "content": text})
+
+    turn = _Turn(session_id, access)
+    yield {"type": "status", "text": "düşünüyor…"}
+
+    reply = None
+    tools = turn.tools
+    for _round in range(MAX_TOOL_ROUNDS):
+        emitted = False
+        round_reply = None
+        try:
+            for event, payload in ai_client.stream_chat(messages, tools=tools, cfg=cfg):
+                if event == "delta":
+                    emitted = True
+                    yield {"type": "delta", "text": payload}
+                elif event == "think":
+                    yield {"type": "think", "text": payload}
+                elif event == "final":
+                    round_reply = payload
+        except ai_client.AiBadRequest:
+            if tools is None:
+                raise
+            tools = None  # model araçları desteklemiyor: araçsız dene
+            if emitted:
+                yield {"type": "reset"}
+            continue
+
+        if not round_reply:
+            break
+        if not round_reply["tool_calls"]:
+            if round_reply["content"]:
+                reply = round_reply["content"]
+            break
+
+        if emitted:
+            yield {"type": "reset"}
+        yield {"type": "status", "text": _tool_status(round_reply["tool_calls"])}
+        assistant = {"role": "assistant", "content": round_reply["content"] or "", "tool_calls": round_reply["tool_calls"]}
+        if round_reply.get("reasoning_content"):
+            assistant["reasoning_content"] = round_reply["reasoning_content"]
+        messages.append(assistant)
+        for call in round_reply["tool_calls"]:
+            messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": turn.run(call)})
+
+    if not reply:
+        for event, payload in ai_client.stream_chat(
+            messages + [{"role": "user", "content": "Şimdi bulduklarına göre kısaca yanıtla."}], cfg=cfg
+        ):
+            if event == "delta":
+                yield {"type": "delta", "text": payload}
+            elif event == "think":
+                yield {"type": "think", "text": payload}
+            elif event == "final":
+                reply = payload["content"]
+    if not reply:
+        raise AiError("Model boş yanıt döndürdü.")
+
+    extra = {"proposals": turn.proposals} if turn.proposals else {}
+    if turn.memory_changed:
+        extra["memory_changed"] = True
+    assistant_id = db.add_chat_message(session_id, "assistant", reply, json.dumps(extra, ensure_ascii=False) if extra else None, _now())
+    db.update_chat_session(session_id, _now())
+    if not turn.memory_changed:
+        memory.learn_async(f"Kullanıcı: {text}\nAsistan: {reply}", f"{MEMORY_SOURCE}:{session_id}")
+
+    yield {
+        "type": "done",
         "session_id": session_id,
         "user": {"id": user_id, "role": "user", "content": text, "created_at": now, "extra": None},
         "assistant": {"id": assistant_id, "role": "assistant", "content": reply, "created_at": _now(), "extra": extra or None},

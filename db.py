@@ -857,6 +857,30 @@ def delete_memory_fact(fact_id: int):
         conn.commit()
 
 
+def apply_memory_changes(updates: list, additions: list, source: str, now: str) -> list[int]:
+    """Birden çok hafıza güncelleme ve eklemesini tek işlemde (transaction) yazar.
+
+    updates:   [(fact_id, category, content), ...]
+    additions: [(category, content), ...]
+    Eklenen kayıtların kimlik listesini döner.
+    """
+    added_ids: list[int] = []
+    with get_connection() as conn:
+        if updates:
+            conn.executemany(
+                "UPDATE memory_facts SET category = ?, content = ?, source = ?, updated_at = ? WHERE id = ?",
+                [(cat, text, source, now, fid) for fid, cat, text in updates],
+            )
+        for cat, text in additions:
+            cur = conn.execute(
+                "INSERT INTO memory_facts (category, content, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (cat, text, source, now, now),
+            )
+            added_ids.append(cur.lastrowid)
+        conn.commit()
+    return added_ids
+
+
 def replace_memory_facts(remove_ids: list, items: list, source: str, now: str):
     """Hafıza toparlama: verilen maddeleri silip yenilerini ekler; ya hepsi ya hiçbiri."""
     with get_connection() as conn:

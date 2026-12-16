@@ -33,6 +33,15 @@ MAX_WRITING_CHARS = 12000
 MAX_WRITING_BLOCK_CHARS = 2000
 MAX_DIARY_SUMMARY_CHARS = 2500
 
+# Yerel (CPU) modellerde bağlamın çok büyüyüp dakikalarca kilitlenmemesi
+# için daha kompakt üst sınırlar (compact=True iken kullanılır).
+LOCAL_MAX_TIMELINE_LINES = 50
+LOCAL_MAX_TEXT_CHARS = 150
+LOCAL_MAX_NOTE_CHARS = 1000
+LOCAL_MAX_WRITING_CHARS = 4500
+LOCAL_MAX_WRITING_BLOCK_CHARS = 800
+LOCAL_MAX_DIARY_SUMMARY_CHARS = 1200
+
 
 def weekday_name(date_str: str) -> str:
     return GUN_ADLARI[date.fromisoformat(date_str).weekday()]
@@ -89,7 +98,7 @@ def _domain_totals(sessions: list) -> dict:
     return totals
 
 
-def _block_line(b: dict, include_text: bool) -> str:
+def _block_line(b: dict, include_text: bool, max_text_chars: int = MAX_TEXT_CHARS) -> str:
     project = f" [{b['project']}]" if b["project"] else ""
     url = f" <{b['url']}>" if b["url"] else ""
     line = (
@@ -99,7 +108,7 @@ def _block_line(b: dict, include_text: bool) -> str:
     if include_text and b["texts"]:
         text = " / ".join(t for t in b["texts"] if t).replace("\n", " ")
         if text:
-            line += f'\n  yazılan: "{text[:MAX_TEXT_CHARS]}"'
+            line += f'\n  yazılan: "{text[:max_text_chars]}"'
     return line
 
 
@@ -116,13 +125,13 @@ def _day_header(date_str: str, sessions: list) -> str:
 # --- notlar, özetler, planner ---
 
 
-def _note_lines(date_str: str, include_text: bool) -> list[str]:
+def _note_lines(date_str: str, include_text: bool, max_note_chars: int = MAX_NOTE_CHARS) -> list[str]:
     if not include_text:
         return []
     note = db.get_note(date_str)
     if not note or not note["content"].strip():
         return []
-    return ["", "Kullanıcının o gün için kendi notu:", note["content"].strip()[:MAX_NOTE_CHARS]]
+    return ["", "Kullanıcının o gün için kendi notu:", note["content"].strip()[:max_note_chars]]
 
 
 def _first_section(markdown: str, max_chars: int = 600) -> str:
@@ -159,14 +168,18 @@ def recent_summaries(end_date: str, days: int) -> list[str]:
 # --- gün / hafta / ay bağlamı ---
 
 
-def build_day_context(date_str: str, include_text: bool) -> str:
+def build_day_context(date_str: str, include_text: bool, *, compact: bool = False) -> str:
     sessions = db.get_sessions_for_day(date_str)
     if not sessions:
         return ""
 
+    max_lines = LOCAL_MAX_TIMELINE_LINES if compact else MAX_TIMELINE_LINES
+    max_text = LOCAL_MAX_TEXT_CHARS if compact else MAX_TEXT_CHARS
+    max_note = LOCAL_MAX_NOTE_CHARS if compact else MAX_NOTE_CHARS
+
     blocks = [b for b in merge_blocks(sessions) if b["duration_s"] >= MIN_BLOCK_S]
-    if len(blocks) > MAX_TIMELINE_LINES:
-        longest = sorted(blocks, key=lambda b: b["duration_s"], reverse=True)[:MAX_TIMELINE_LINES]
+    if len(blocks) > max_lines:
+        longest = sorted(blocks, key=lambda b: b["duration_s"], reverse=True)[:max_lines]
         blocks = sorted(longest, key=lambda b: b["start_ts"])
 
     lines = [
@@ -176,16 +189,18 @@ def build_day_context(date_str: str, include_text: bool) -> str:
         f"Siteler: {_totals_line(_domain_totals(sessions))}",
         "",
         f"Zaman çizelgesi (birleştirilmiş, {MIN_BLOCK_S // 60} dakikadan kısa bloklar hariç):",
-        *(_block_line(b, include_text) for b in blocks),
+        *(_block_line(b, include_text, max_text) for b in blocks),
     ]
     lines += planner_lines(date_str, date_str, "Piyon Planner'da bu güne planlanmış görevler")
-    lines += _note_lines(date_str, include_text)
+    lines += _note_lines(date_str, include_text, max_note)
     return "\n".join(lines)
 
 
-def build_week_context(end_date_str: str, include_text: bool) -> str:
+def build_week_context(end_date_str: str, include_text: bool, *, compact: bool = False) -> str:
     end = date.fromisoformat(end_date_str)
     days = [(end - timedelta(days=i)).isoformat() for i in range(6, -1, -1)]
+    per_day = 5 if compact else 8
+    max_text = LOCAL_MAX_TEXT_CHARS if compact else MAX_TEXT_CHARS
 
     week_projects: dict[str, int] = {}
     week_sessions: list = []
@@ -200,14 +215,14 @@ def build_week_context(end_date_str: str, include_text: bool) -> str:
         for name, sec in day_projects.items():
             week_projects[name] = week_projects.get(name, 0) + sec
 
-        top_blocks = sorted(merge_blocks(sessions), key=lambda b: b["duration_s"], reverse=True)[:8]
+        top_blocks = sorted(merge_blocks(sessions), key=lambda b: b["duration_s"], reverse=True)[:per_day]
         day_sections.append(
             "\n".join(
                 [
                     _day_header(d, sessions),
                     f"  projeler: {_totals_line(day_projects, 5)}",
                     "  en uzun işler:",
-                    *("  " + _block_line(b, include_text) for b in sorted(top_blocks, key=lambda b: b["start_ts"])),
+                    *("  " + _block_line(b, include_text, max_text) for b in sorted(top_blocks, key=lambda b: b["start_ts"])),
                 ]
             )
         )
@@ -228,7 +243,7 @@ def build_week_context(end_date_str: str, include_text: bool) -> str:
     return "\n".join(lines)
 
 
-def build_month_context(month_end_date: str, include_text: bool) -> str:
+def build_month_context(month_end_date: str, include_text: bool, *, compact: bool = False) -> str:
     """Ayın günleri: kayıtlı gün özeti varsa o, yoksa en uzun işler."""
     end = date.fromisoformat(month_end_date)
     first = end.replace(day=1)
@@ -239,6 +254,8 @@ def build_month_context(month_end_date: str, include_text: bool) -> str:
     if not overviews:
         return ""
     reports = db.get_ai_reports_between(start_s, end_s, "day")
+    summary_chars = 220 if compact else 400
+    per_day_blocks = 3 if compact else 4
 
     month_projects: dict[str, int] = {}
     day_lines = []
@@ -248,9 +265,9 @@ def build_month_context(month_end_date: str, include_text: bool) -> str:
             month_projects[name] = month_projects.get(name, 0) + sec
         head = f"{d} ({weekday_name(d)}): {format_sure(ov['total_seconds'])}"
         if d in reports:
-            day_lines.append(f"- {head} — {_first_section(reports[d]['content'], 400)}")
+            day_lines.append(f"- {head} — {_first_section(reports[d]['content'], summary_chars)}")
         else:
-            blocks = sorted(merge_blocks(db.get_sessions_for_day(d)), key=lambda b: b["duration_s"], reverse=True)[:4]
+            blocks = sorted(merge_blocks(db.get_sessions_for_day(d)), key=lambda b: b["duration_s"], reverse=True)[:per_day_blocks]
             works = "; ".join(f"{b['title'][:60]} ({format_sure(b['duration_s'])})" for b in blocks)
             day_lines.append(f"- {head} — en uzun işler: {works}")
 
@@ -306,16 +323,21 @@ def build_plan_context(start_date: str, days: int, include_text: bool) -> str:
 # --- günlük yazısı ---
 
 
-def own_writing_lines(sessions: list, sources: set) -> list[str]:
+def own_writing_lines(
+    sessions: list,
+    sources: set,
+    max_chars: int = MAX_WRITING_CHARS,
+    max_block_chars: int = MAX_WRITING_BLOCK_CHARS,
+) -> list[str]:
     """Kullanıcının seçili kaynaklarda (uygulama / site) o gün yazdıkları,
     saat sırasıyla. Her blok: "[14:03 · WhatsApp]" başlığı + metin."""
     written = [s for s in sessions if (s.get("text") or "").strip() and message_sources.matches(s, sources)]
     lines, used = [], 0
     for b in merge_blocks(written):
-        text = "\n".join(t for t in b["texts"] if t).strip()[:MAX_WRITING_BLOCK_CHARS]
+        text = "\n".join(t for t in b["texts"] if t).strip()[:max_block_chars]
         if not text:
             continue
-        if used + len(text) > MAX_WRITING_CHARS:
+        if used + len(text) > max_chars:
             lines.append("(günün geri kalanı kısaltıldı)")
             break
         used += len(text)
@@ -327,7 +349,7 @@ def own_writing_lines(sessions: list, sources: set) -> list[str]:
     return lines
 
 
-def build_diary_context(date_str: str, sources: set) -> str:
+def build_diary_context(date_str: str, sources: set, *, compact: bool = False) -> str:
     """Günlük yazısı için: günün özeti (yoksa en uzun işleri), Planner
     görevleri ve kullanıcının seçili kaynaklarda kendi yazdıkları."""
     sessions = db.get_sessions_for_day(date_str)
@@ -336,12 +358,18 @@ def build_diary_context(date_str: str, sources: set) -> str:
     if not sessions and not note_text:
         return ""
 
+    summary_chars = LOCAL_MAX_DIARY_SUMMARY_CHARS if compact else MAX_DIARY_SUMMARY_CHARS
+    note_chars = LOCAL_MAX_NOTE_CHARS if compact else MAX_NOTE_CHARS
+    writing_chars = LOCAL_MAX_WRITING_CHARS if compact else MAX_WRITING_CHARS
+    writing_block_chars = LOCAL_MAX_WRITING_BLOCK_CHARS if compact else MAX_WRITING_BLOCK_CHARS
+    top_count = 10 if compact else 15
+
     lines = [f"Gün: {date_str} ({weekday_name(date_str)})"]
     summary = db.get_ai_report(date_str, "day")
     if summary:
-        lines += ["", "Günün kayıtlı özeti (kullanıcının bilgisayar kaydından):", summary["content"].strip()[:MAX_DIARY_SUMMARY_CHARS]]
+        lines += ["", "Günün kayıtlı özeti (kullanıcının bilgisayar kaydından):", summary["content"].strip()[:summary_chars]]
     elif sessions:
-        top = sorted(merge_blocks(sessions), key=lambda b: b["duration_s"], reverse=True)[:15]
+        top = sorted(merge_blocks(sessions), key=lambda b: b["duration_s"], reverse=True)[:top_count]
         lines += [
             "",
             f"Kayıt: {_day_header(date_str, sessions)}",
@@ -352,8 +380,8 @@ def build_diary_context(date_str: str, sources: set) -> str:
     lines += planner_lines(date_str, date_str, "Piyon Planner'da bu güne planlanmış görevler")
 
     if note_text:
-        lines += ["", "Kullanıcının o gün kendi yazdığı günlük notu:", note_text[:MAX_NOTE_CHARS]]
-    writing = own_writing_lines(sessions, sources)
+        lines += ["", "Kullanıcının o gün kendi yazdığı günlük notu:", note_text[:note_chars]]
+    writing = own_writing_lines(sessions, sources, max_chars=writing_chars, max_block_chars=writing_block_chars)
     if writing:
         lines += [
             "",

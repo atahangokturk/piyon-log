@@ -86,6 +86,7 @@ Panel (`web/`, framework'süz düz JS; `index.html`'deki sırayla yüklenir):
 | `task-editor.js` | `PiyonTaskEditor`: görev penceresi (başlık, sütun, tarih, öncelik, WYSIWYG açıklama, sil) |
 | `settings.js` | Ayarlar: yapay zekâ sağlayıcısı, günlük yazısı kaynakları, Piyon Planner bağlantısı |
 | `backup.js` | Ayarlar → Yedekleme: parola, şimdi yedekle, Google Drive bağlantısı, geri yükleme |
+| `find.js` | Sayfa içi arama (`Ctrl+F`): tüm sayfalarda ve gün çekmecesinde Türkçe duyarlı anlık vurgulama |
 | `vendor/toastui/` | Toast UI Editor 3.2.3 (MIT) paketi; nasıl üretildiği `README.md`'de |
 
 ## Kurallar
@@ -191,3 +192,10 @@ yazılır); daha eskisi tepsiden "Çık" ile kapatılmalıdır.
   "Hafızayı toparla". Notlar'da takvimden güne not. Parolalı yedek,
   Google Drive'a gönderme, geri yükleme; uygulamanın kendini yeniden
   başlatması (`--restart-after`).
+- 1.6: Günlük/özet ve sohbette canlı akış (SSE streaming), araç durumu ve
+  düşünce süreci görünümü; yerel model bağlam/timeout iyileştirmeleri.
+  Hafıza kaydetme yenilendi: tek işlemde toplu kayıt (`maddeler`), 300
+  karakteri aşan uzun metinleri otomatik bölerek eksiksiz kaydetme, ağ
+  çağrısı sırasında kilidi bloke etmeme, açık istekte her zaman kaydetme.
+  Masaüstü penceresinde metin seçimi (`text_select=True`) ve tüm
+  sayfalarda Türkçe uyumlu `Ctrl+F` sayfa içi arama (`web/find.js`).

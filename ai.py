@@ -76,8 +76,9 @@ class NothingToWrite(AiError):
     """O gün / aralıkta modele verilecek kayıt yok (hata değil, atlanır)."""
 
 
-def _system(instructions: str) -> str:
-    return f"{memory.prompt_block()}\n{instructions}".strip()
+def _system(instructions: str, *, compact: bool = False) -> str:
+    limit = memory.LOCAL_MAX_PROMPT_CHARS if compact else memory.MAX_PROMPT_CHARS
+    return f"{memory.prompt_block(max_chars=limit)}\n{instructions}".strip()
 
 
 def _now() -> str:
@@ -113,11 +114,55 @@ def days_missing(kind: str, lookback_days: int) -> list[str]:
     return sorted(d for d in with_data if d not in written)
 
 
+def _prepare_report(kind: str, date_str: str) -> tuple:
+    """Özet ya da günlük yazısı çağrısı için (cfg, date_str, system, context, temperature, learn_source)."""
+    if kind not in REPORT_KINDS:
+        raise AiError("Bilinmeyen özet türü.")
+    cfg = ai_client.require_config()
+    compact = cfg.is_local
+    if kind == DIARY_KIND:
+        context = ai_context.build_diary_context(date_str, set(cfg.message_sources), compact=compact)
+        if not context:
+            raise NothingToWrite("Bu gün için yazılacak bir şey yok.")
+        return cfg, date_str, _system(_DIARY_SYSTEM, compact=compact), context, 0.7, f"gunluk:{date_str}"
+
+    if kind == "month":
+        date_str = month_key_date(date_str)
+    context = _BUILDERS[kind](date_str, cfg.include_text, compact=compact)
+    if not context:
+        raise NothingToWrite("Bu aralıkta özetlenecek kayıt yok.")
+    instructions = _COMMON_RULES + "Çıktı biçimi (markdown):\n" + _SUMMARY_FORMATS[kind]
+    return cfg, date_str, _system(instructions, compact=compact), context, 0.4, f"ozet:{kind}:{date_str}"
+
+
 def generate(kind: str, date_str: str) -> dict:
     """Panelden ve otomatik işten: özet ya da günlük yazısı üretir."""
     if kind == DIARY_KIND:
         return write_diary(date_str)
     return summarize(kind, date_str)
+
+
+def generate_stream(kind: str, date_str: str):
+    """Özet ya da günlük yazısını canlı akışla üretir (SSE olayları)."""
+    cfg, date_str, system, context, temperature, learn_source = _prepare_report(kind, date_str)
+    label = "günlük hazırlanıyor…" if kind == DIARY_KIND else "özet hazırlanıyor…"
+    yield {"type": "status", "text": label}
+
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": context}]
+    content = ""
+    for event, payload in ai_client.stream_chat(messages, temperature=temperature, cfg=cfg):
+        if event == "delta":
+            yield {"type": "delta", "text": payload}
+        elif event == "think":
+            yield {"type": "think", "text": payload}
+        elif event == "final":
+            content = payload["content"]
+
+    if not content:
+        raise AiError("Model boş yanıt döndürdü.")
+    db.save_ai_report(date_str, kind, content, cfg.model, _now())
+    memory.learn_async(content, learn_source)
+    yield {"type": "done", "report": db.get_ai_report(date_str, kind)}
 
 
 def summarize(kind: str, date_str: str) -> dict:
@@ -128,17 +173,10 @@ def summarize(kind: str, date_str: str) -> dict:
     """
     if kind not in SUMMARY_KINDS:
         raise AiError("Bilinmeyen özet türü.")
-    cfg = ai_client.require_config()
-    if kind == "month":
-        date_str = month_key_date(date_str)
-
-    context = _BUILDERS[kind](date_str, cfg.include_text)
-    if not context:
-        raise NothingToWrite("Bu aralıkta özetlenecek kayıt yok.")
-
-    content = ai_client.complete(_system(_COMMON_RULES + "Çıktı biçimi (markdown):\n" + _SUMMARY_FORMATS[kind]), context, cfg=cfg)
+    cfg, date_str, system, context, temperature, learn_source = _prepare_report(kind, date_str)
+    content = ai_client.complete(system, context, cfg=cfg, temperature=temperature)
     db.save_ai_report(date_str, kind, content, cfg.model, _now())
-    memory.learn_async(content, f"ozet:{kind}:{date_str}")
+    memory.learn_async(content, learn_source)
     return db.get_ai_report(date_str, kind)
 
 
@@ -185,13 +223,10 @@ def write_diary(date_str: str) -> dict:
     gelir (bkz. message_sources.py); hiçbiri seçili değilse yazı yalnızca
     günün kaydına dayanır.
     """
-    cfg = ai_client.require_config()
-    context = ai_context.build_diary_context(date_str, set(cfg.message_sources))
-    if not context:
-        raise NothingToWrite("Bu gün için yazılacak bir şey yok.")
-    content = ai_client.complete(_system(_DIARY_SYSTEM), context, cfg=cfg, temperature=0.7)
+    cfg, date_str, system, context, temperature, learn_source = _prepare_report(DIARY_KIND, date_str)
+    content = ai_client.complete(system, context, cfg=cfg, temperature=temperature)
     db.save_ai_report(date_str, DIARY_KIND, content, cfg.model, _now())
-    memory.learn_async(content, f"gunluk:{date_str}")
+    memory.learn_async(content, learn_source)
     return db.get_ai_report(date_str, DIARY_KIND)
 
 
@@ -232,7 +267,7 @@ def make_plan(start_date: str, days: int = PLAN_DAYS) -> dict:
     horizon = (start + timedelta(days=days - 1)).isoformat()
 
     context = ai_context.build_plan_context(start_date, days, cfg.include_text)
-    data = ai_client.complete_json(_system(_PLAN_SYSTEM), context, cfg=cfg)
+    data = ai_client.complete_json(_system(_PLAN_SYSTEM, compact=cfg.is_local), context, cfg=cfg)
 
     tasks = []
     for item in (data.get("tasks") or [])[:MAX_PLAN_TASKS]:

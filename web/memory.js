@@ -131,7 +131,12 @@ const PiyonMemory = (() => {
   async function add() {
     const content = ui.text.value.trim();
     if (!content) return;
-    if (await act(() => PiyonApi.addMemory(ui.category.value, content))) ui.text.value = "";
+    const before = st.facts.length;
+    if (await act(() => PiyonApi.addMemory(ui.category.value, content))) {
+      ui.text.value = "";
+      const added = st.facts.length - before;
+      if (added > 1) PiyonCards.toast(`${added} madde olarak hafızaya eklendi.`);
+    }
   }
 
   async function tidy() {

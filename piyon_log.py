@@ -129,6 +129,7 @@ class DesktopApp:
             height=760,
             min_size=(760, 480),
             hidden=self._start_hidden,
+            text_select=True,
         )
         self._window.events.closing += self._on_closing
         ui_server.set_desktop_handlers(show=self.show, quit=self.quit, restart=self.restart)

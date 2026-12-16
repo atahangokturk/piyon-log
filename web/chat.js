@@ -213,20 +213,62 @@ const PiyonChat = (() => {
     const welcomeBox = ui.thread.querySelector(".chat-welcome");
     if (welcomeBox) welcomeBox.remove();
     ui.thread.appendChild(bubble({ role: "user", content: text }));
-    const thinking = el("div", "chat-msg chat-assistant chat-thinking");
-    thinking.appendChild(el("div", "chat-bubble", "düşünüyor… (gerekirse kayıtlarına bakıyor)"));
-    ui.thread.appendChild(thinking);
+
+    const liveRow = el("div", "chat-msg chat-assistant");
+    const liveBubble = el("div", "chat-bubble");
+    const statusEl = el("div", "ai-stream-status", "düşünüyor…");
+    const thinkWrap = el("details", "ai-stream-think");
+    thinkWrap.open = true;
+    thinkWrap.hidden = true;
+    thinkWrap.appendChild(el("summary", "", "Düşünce süreci"));
+    const thinkBody = el("pre", "ai-stream-think-body");
+    thinkWrap.appendChild(thinkBody);
+    const outEl = el("div", "md-body ai-streaming");
+    outEl.hidden = true;
+    liveBubble.append(statusEl, thinkWrap, outEl);
+    liveRow.appendChild(liveBubble);
+    ui.thread.appendChild(liveRow);
     ui.thread.scrollTop = ui.thread.scrollHeight;
 
+    let acc = "";
+    let thinkAcc = "";
+    const keepBottom = () => {
+      const dist = ui.thread.scrollHeight - ui.thread.scrollTop - ui.thread.clientHeight;
+      if (dist < 140) ui.thread.scrollTop = ui.thread.scrollHeight;
+    };
+
     try {
-      const res = await PiyonApi.chatSend(st.sessionId, text);
+      const res = await PiyonApi.chatSendStream(st.sessionId, text, (ev) => {
+        if (ev.type === "status") {
+          statusEl.hidden = false;
+          statusEl.textContent = ev.text || "düşünüyor…";
+          keepBottom();
+        } else if (ev.type === "think" && ev.text) {
+          thinkAcc += ev.text;
+          thinkWrap.hidden = false;
+          thinkBody.textContent = thinkAcc;
+          thinkBody.scrollTop = thinkBody.scrollHeight;
+          keepBottom();
+        } else if (ev.type === "reset") {
+          acc = "";
+          outEl.hidden = true;
+          outEl.innerHTML = "";
+        } else if (ev.type === "delta" && ev.text) {
+          acc += ev.text;
+          statusEl.hidden = true;
+          if (thinkAcc) thinkWrap.open = false;
+          outEl.hidden = false;
+          outEl.innerHTML = PiyonMarkdown.render(acc);
+          keepBottom();
+        }
+      });
       const isNew = st.sessionId !== res.session_id;
       st.sessionId = res.session_id;
       st.messages.push(res.user, res.assistant);
-      thinking.replaceWith(bubble(res.assistant));
+      liveRow.replaceWith(bubble(res.assistant));
       if (isNew) loadSessions();
     } catch (e) {
-      thinking.replaceWith(Object.assign(el("div", "chat-msg chat-error"), { textContent: e.message }));
+      liveRow.replaceWith(Object.assign(el("div", "chat-msg chat-error"), { textContent: e.message }));
       ui.input.value = text; // tekrar denemek kolay olsun
     } finally {
       st.sending = false;
