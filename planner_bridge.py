@@ -146,14 +146,17 @@ def today_compass(date_str: str | None = None) -> dict:
         base["error"] = str(e)
         return base
 
-    # Görevleri birleştir (tekrarsız) ve yerel oturumlarla süre eşle
+    # Görevleri birleştir (tekrarsız) ve yerel oturumlarla süre eşle.
+    # Önce bugünün açık görevleri, sonra en yakın tarihli gecikmiş görevler (en fazla 20),
+    # en sonda bugünün tamamlananları gelir ki eski gecikmişler bugünü gömmesin.
     sessions = db.get_sessions_for_day(day)
     session_index = _prepare_session_index(sessions)
     project_names = sorted({planner._normalize(r["project"]) for r in db.get_project_keywords() if r.get("project")})
 
+    recent_overdue = sorted(overdue, key=lambda x: x.get("due_date") or "", reverse=True)[:20]
     seen_ids: set[str] = set()
     merged: list[dict] = []
-    for is_over, group in ((True, overdue), (False, due_day)):
+    for is_over, group in ((False, due_day), (True, recent_overdue)):
         for t in group:
             tid = t.get("id")
             if tid and tid in seen_ids:
@@ -165,12 +168,12 @@ def today_compass(date_str: str | None = None) -> dict:
             item["worked_seconds"] = match_task_seconds(t, session_index, project_names)
             merged.append(item)
 
-    # Sıralama: gecikmiş açık -> bugünkü açık -> tamamlananlar
-    merged.sort(key=lambda x: (1 if x["done"] else 0, 0 if x["overdue"] else 1, x.get("due_date") or "9999"))
+    # Sıralama: bugünkü açık -> en yakın gecikmiş açık -> tamamlananlar
+    merged.sort(key=lambda x: (1 if x["done"] else 0, 1 if x["overdue"] else 0))
 
     day_extra = ((extras or {}).get("days") or {}).get(day) or {}
     base["tasks"] = merged
-    base["overdue_count"] = sum(1 for t in merged if t["overdue"])
+    base["overdue_count"] = len(overdue)
     base["habits"] = day_extra.get("habits") or []
     base["focus"] = day_extra.get("focus")
     base["active_focus"] = active_focus
@@ -220,9 +223,10 @@ def close_day_review(date_str: str) -> dict:
 
     day_ctx = ai_context.build_day_context(day, cfg.include_text, compact=cfg.is_local)
     due_today = planner.tasks_between(day, day)
-    overdue = planner.open_overdue(day)
+    # Çok fazla eski gecikmiş görev varsa istemi şişirmemek için en güncel 20 gecikmişi al
+    overdue = sorted(planner.open_overdue(day), key=lambda x: x.get("due_date") or "", reverse=True)[:20]
     tasks_by_id: dict[str, dict] = {}
-    for t in overdue + due_today:
+    for t in due_today + overdue:
         if t.get("id"):
             tasks_by_id[t["id"]] = t
 

@@ -254,6 +254,14 @@ const PiyonHomePlanner = (() => {
       row2.append(presets, goBtn);
       launcher.append(sel, row2);
       host.appendChild(launcher);
+    } else if (data.needs_reconnect && data.date === data.today) {
+      host.appendChild(
+        PiyonCards.hint(
+          "Buradan Pomodoro başlatmak ve alışkanlıklarını görmek için Piyon Planner'a yeni izinlerle bağlan.",
+          "Ayarlar →",
+          () => setPage("settings")
+        )
+      );
     }
 
     // Görev listesi (gerçek çalışma süresi rozeti + tek tıkla 🍅)
