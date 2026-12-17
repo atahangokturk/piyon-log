@@ -119,13 +119,14 @@ def _today() -> str:
 # başlatılan kopya pencereyi böyle açar; yeni sürüm kurulmadan önce çalışan
 # kopya böyle kapatılır (açık oturum veritabanına yazılarak); geri yüklenen
 # yedek yeniden başlayınca uygulanır.
-_desktop = {"show": None, "quit": None, "restart": None}
+_desktop = {"show": None, "quit": None, "restart": None, "notify": None}
 
 
-def set_desktop_handlers(show=None, quit=None, restart=None):
+def set_desktop_handlers(show=None, quit=None, restart=None, notify=None):
     _desktop["show"] = show
     _desktop["quit"] = quit
     _desktop["restart"] = restart
+    _desktop["notify"] = notify
 
 
 # --- günün kayıtları ---
@@ -267,6 +268,23 @@ def restart_app(_req: Request):
         raise ValueError("Yeniden başlatma yalnızca masaüstü uygulamasında çalışır; Piyon Log'u kapatıp yeniden aç.")
     threading.Timer(0.3, _desktop["restart"]).start()
     return {"ok": True}
+
+
+@post("/api/notify")
+def send_notify(req: Request):
+    """Masaüstü tepsi bildirimi gösterir (ör. Pomodoro süresi dolduğunda)."""
+    title = str(req.body.get("title") or "Piyon Log").strip()[:80]
+    message = str(req.body.get("message") or "").strip()[:240]
+    if not message:
+        raise BadRequest("message")
+    sent = False
+    if _desktop["notify"] is not None:
+        try:
+            _desktop["notify"](title, message)
+            sent = True
+        except Exception:
+            sent = False
+    return {"ok": True, "sent": sent}
 
 
 # --- yapay zekâ: ayarlar ve özetler ---

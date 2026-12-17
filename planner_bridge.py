@@ -450,7 +450,7 @@ def plan_analytics(days: int = 14) -> dict:
         due = t.get("due_date")
         if due and start_s <= due <= today_s:
             tasks_by_day.setdefault(due, []).append(t)
-        if due and due < today_s and not t["done"]:
+        if due and due < today_s and not t["done"] and not t.get("archived"):
             overdue_open.append(t)
 
     daily = []
@@ -498,7 +498,10 @@ def plan_analytics(days: int = 14) -> dict:
         )
 
     # Kör noktalar: (a) çok çalışılmış ama hâlâ açık görevler, (b) uzun süredir dokunulmayan gecikmiş görevler
-    candidate_open = [t for t in all_tasks if not t["done"] and t.get("due_date") and t["due_date"] <= today_s]
+    candidate_open = [
+        t for t in all_tasks
+        if not t["done"] and not t.get("archived") and t.get("due_date") and t["due_date"] <= today_s
+    ]
     worked_but_open = []
     stale_overdue = []
     for t in candidate_open:

@@ -35,15 +35,16 @@ class TrayIcon:
     def stop(self):
         self._icon.stop()
 
+    def notify(self, title: str, message: str):
+        """Windows sistem tepsisi bildirimi gösterir (pencere gizliyken de çalışır)."""
+        try:
+            self._icon.notify(str(message or "")[:240], str(title or "Piyon Log")[:80])
+        except Exception:
+            pass
+
     def show_background_hint_once(self):
         """Pencere ilk kez kapatıldığında, uygulamanın kapanmadığını bildirir."""
         if self._hint_shown:
             return
         self._hint_shown = True
-        try:
-            self._icon.notify(
-                "Kayıt arka planda sürüyor. Paneli açmak için saatin yanındaki simgeye tıkla.",
-                "Piyon Log",
-            )
-        except Exception:
-            pass  # bildirim gösterilemezse önemli değil
+        self.notify("Piyon Log", "Kayıt arka planda sürüyor. Paneli açmak için saatin yanındaki simgeye tıkla.")

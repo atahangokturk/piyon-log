@@ -172,10 +172,21 @@ const PiyonJournalParts = (() => {
 
   // --- Piyon Planner görevleri ---
 
-  function taskGroup(title, tasks, ctx, { showDate = false, className = "" } = {}) {
+  function taskGroup(title, tasks, ctx, { showDate = false, showFocus = false, showDefer = false, className = "" } = {}) {
     const box = el("div", `jr-tasks ${className}`);
     if (title) box.appendChild(el("div", "jr-sub", `${title} (${tasks.length})`));
-    for (const t of tasks) box.appendChild(PiyonCards.task(t, { today: ctx.today, showDate, onChanged: ctx.reload }));
+    for (const t of tasks) {
+      box.appendChild(
+        PiyonCards.task(t, {
+          today: ctx.today,
+          showDate,
+          showFocus,
+          showDefer,
+          fullAccess: ctx.plannerFull,
+          onChanged: ctx.reload,
+        })
+      );
+    }
     return box;
   }
 
@@ -213,11 +224,16 @@ const PiyonJournalParts = (() => {
     const box = el("div", "jr-planner");
     const subRow = el("div", "jr-sub hp-jr-head");
     subRow.appendChild(el("span", "", "☐ Piyon Planner"));
+    const rightActs = el("span", "hp-header-right");
+    if (day.is_today && ctx.plannerFull && typeof setPage === "function") {
+      rightActs.appendChild(PiyonCards.linkButton("🍅 odak", () => setPage("focus"), "Odak ekranını aç"));
+    }
     if (!day.is_future && ctx.aiConfigured && ctx.plannerConnected) {
-      subRow.appendChild(
+      rightActs.appendChild(
         PiyonCards.linkButton("🌙 günü kapat", () => PiyonDayClose.open(day.date, { onChanged: ctx.reload }))
       );
     }
+    if (rightActs.children.length) subRow.appendChild(rightActs);
     box.appendChild(subRow);
     const hint = plannerHint(ctx);
     if (hint) {
@@ -225,7 +241,17 @@ const PiyonJournalParts = (() => {
       return box;
     }
     if (!day.tasks.length) box.appendChild(el("div", "jr-faint", "Bu güne tarihli görev yok."));
-    for (const t of day.tasks) box.appendChild(PiyonCards.task(t, { today: ctx.today, onChanged: ctx.reload }));
+    for (const t of day.tasks) {
+      box.appendChild(
+        PiyonCards.task(t, {
+          today: ctx.today,
+          showFocus: !day.is_future,
+          showDefer: !day.is_future,
+          fullAccess: ctx.plannerFull,
+          onChanged: ctx.reload,
+        })
+      );
+    }
     box.appendChild(taskAdder(day.date, ctx));
     return box;
   }

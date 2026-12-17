@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta
 
 import db
 import planner
+import planner_bridge
 import planner_life
 
 MAX_RANGE_DAYS = 62
@@ -45,8 +46,27 @@ def range_view(start: str, end: str) -> dict:
         extras = extras_job.result()
 
     tasks_by_day: dict[str, list] = {}
+    raw_tasks_by_day: dict[str, list] = {}
     for t in tasks:
         tasks_by_day.setdefault(t["due_date"], []).append(planner.brief(t))
+        raw_tasks_by_day.setdefault(t["due_date"], []).append(t)
+
+    # Kaydı ve görevi olan günler için görev başına gerçekleşen çalışma süresini eşle
+    project_names = None
+    for d, day_tasks in tasks_by_day.items():
+        if d > today or not day_tasks:
+            continue
+        ov = overviews.get(d) or {}
+        if not ov.get("session_count"):
+            continue
+        if project_names is None:
+            project_names = sorted(
+                {planner._normalize(r["project"]) for r in db.get_project_keywords() if r.get("project")}
+            )
+        session_index = planner_bridge._prepare_session_index(db.get_sessions_for_day(d))
+        raw_list = raw_tasks_by_day.get(d) or []
+        for brief_item, raw_item in zip(day_tasks, raw_list):
+            brief_item["worked_seconds"] = planner_bridge.match_task_seconds(raw_item, session_index, project_names)
 
     days = []
     current = first

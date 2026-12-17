@@ -13,7 +13,7 @@ const AY_ADLARI = [
 ];
 
 const PAGE_TITLES = {
-  home: "Bugün", journal: "Günlük", notes: "Notlar", chat: "Sohbet", memory: "Hafıza",
+  home: "Bugün", focus: "Odak", journal: "Günlük", notes: "Notlar", chat: "Sohbet", memory: "Hafıza",
   analytics: "Analitik", projects: "Projeler", settings: "Ayarlar",
 };
 const FOCUS_RING_CIRCUMFERENCE = 2 * Math.PI * 40;
@@ -1081,6 +1081,7 @@ function renderBaseView() {
 // Kendi dosyasında yaşayan sayfalar (load: sayfa açılınca, leave: ayrılırken).
 // Fonksiyon olarak verilir çünkü bu modüller app.js'ten sonra yüklenir.
 const PAGE_MODULES = {
+  focus: () => PiyonFocus,
   journal: () => PiyonJournal,
   notes: () => PiyonNotes,
   chat: () => PiyonChat,
@@ -1123,6 +1124,7 @@ function setPage(page) {
   el.reportActions.style.visibility = isHome ? "visible" : "hidden";
   if (isHome) loadDailyMetrics().then(renderBaseView);
   else renderBaseView();
+  if (window.PiyonFocus) PiyonFocus.renderTopbarPill();
   if (window.PiyonFind && PiyonFind.isOpen()) PiyonFind.refresh();
 }
 

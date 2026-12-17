@@ -123,16 +123,54 @@ const PiyonJournalViews = (() => {
     return body;
   }
 
+  function fmtTaskWorked(sec) {
+    const m = Math.round((sec || 0) / 60);
+    if (m < 1) return "";
+    if (m < 60) return `${m} dk`;
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return rem ? `${h} sa ${rem} dk` : `${h} sa`;
+  }
+
   function taskLines(tasks, ctx) {
     const box = el("ul", "tl-tasks");
     const marks = { done: "✓", late: "!", open: "○" };
     for (const t of tasks.slice(0, MAX_TASKS)) {
       const state = PiyonCards.taskState(t, ctx.today);
       const li = el("li", `tl-task tl-task-${state}`);
-      li.append(el("span", "tl-task-mark", marks[state]), el("span", "tl-task-title", t.title));
+      const check = el("button", "tl-task-check", marks[state]);
+      check.type = "button";
+      check.title = t.done ? "Tamamlanmadı olarak işaretle" : "Tamamlandı olarak işaretle";
+      check.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        check.disabled = true;
+        try {
+          await PiyonApi.updatePlannerTask(t.id, { done: !t.done });
+          ctx.reload();
+        } catch (err) {
+          PiyonCards.toast(err.message);
+          check.disabled = false;
+        }
+      });
+
+      li.append(check, el("span", "tl-task-title", t.title));
+      const worked = fmtTaskWorked(t.worked_seconds);
+      if (worked) li.appendChild(el("span", "tl-task-worked", `⏱ ${worked}`));
+      if (!t.done && ctx.plannerFull && typeof PiyonFocus !== "undefined") {
+        const pomo = el("button", "tl-task-pomo", "🍅");
+        pomo.type = "button";
+        pomo.title = "Bu görev için 25 dk Pomodoro başlat";
+        pomo.addEventListener("click", (e) => {
+          e.stopPropagation();
+          PiyonFocus.start({ taskId: t.id, taskTitle: t.title, mode: "pomo", duration: 25 });
+        });
+        li.appendChild(pomo);
+      }
+
       li.title = "Görevi aç";
       li.addEventListener("click", (e) => {
         e.stopPropagation(); // günü açmasın
+        if (e.target.closest("button")) return;
         PiyonTaskEditor.open(t.id, { onChanged: ctx.reload });
       });
       box.appendChild(li);
@@ -175,7 +213,14 @@ const PiyonJournalViews = (() => {
     tl.mark("now", a === ctx.today ? "Bugün" : "Seçili gün").dataset.focus = "";
     const open = tl.page(ctx.day(a));
     if (ctx.overview && ctx.overview.overdue.length) {
-      open.appendChild(P.taskGroup("Gecikmiş görevler", ctx.overview.overdue, ctx, { showDate: true, className: "jr-late" }));
+      open.appendChild(
+        P.taskGroup("Gecikmiş görevler", ctx.overview.overdue, ctx, {
+          showDate: true,
+          showFocus: true,
+          showDefer: true,
+          className: "jr-late",
+        })
+      );
     }
 
     const ahead = D.add(a, 1) > ctx.today;
@@ -183,7 +228,7 @@ const PiyonJournalViews = (() => {
     if (ctx.planStart) tl.block(P.planSection(ctx.planStart, ctx.plan, ctx), true);
     for (let i = 1; i <= 7; i++) tl.entry(ctx.day(D.add(a, i)));
     if (ctx.overview && ctx.overview.undated.length) {
-      tl.block(P.taskGroup("Tarihsiz görevler", ctx.overview.undated, ctx), true);
+      tl.block(P.taskGroup("Tarihsiz görevler", ctx.overview.undated, ctx, { showFocus: true, showDefer: true }), true);
     }
     root.appendChild(tl.element);
   }

@@ -158,12 +158,26 @@ const PiyonCards = (() => {
     return "open";
   }
 
+  function fmtWorkedShort(sec) {
+    const m = Math.round((sec || 0) / 60);
+    if (m < 1) return "";
+    if (m < 60) return `${m} dk`;
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return rem ? `${h} sa ${rem} dk` : `${h} sa`;
+  }
+
   /**
    * Görev satırı: kutucuk tamamlar / geri alır, satıra tıklamak görev penceresini
    * açar (PiyonTaskEditor). Açıklamanın düz metni (t.preview) altında görünür.
+   * İsteğe bağlı olarak çalışma süresi (⏱), hızlı Pomodoro (🍅) ve yarına
+   * erteleme (→ yarın) düğmeleri eklenir.
    * @param {() => void} [onChanged]  görev değişince (sayfayı yenilemek için)
    */
-  function task(t, { today = null, showDate = false, onChanged = null } = {}) {
+  function task(
+    t,
+    { today = null, showDate = false, showFocus = false, showDefer = false, fullAccess = false, onChanged = null } = {}
+  ) {
     const state = taskState(t, today);
     const row = el("div", `pc pc-task pc-task-${state}`);
     row.tabIndex = 0;
@@ -188,8 +202,44 @@ const PiyonCards = (() => {
     main.appendChild(el("span", "pc-task-title", t.title));
     if (t.preview) main.appendChild(el("span", "pc-task-preview", t.preview));
     row.append(box, main);
+
+    const worked = fmtWorkedShort(t.worked_seconds);
+    if (worked) row.appendChild(el("span", "pc-task-worked", `⏱ ${worked}`));
     if (showDate && t.due_date) row.appendChild(el("span", "pc-task-date", PiyonDates.shortDate(t.due_date)));
     if (t.status) row.appendChild(el("span", "pc-task-status", t.status));
+
+    if (!t.done && fullAccess && (showFocus || showDefer)) {
+      const quick = el("span", "pc-task-quick");
+      if (showFocus && typeof PiyonFocus !== "undefined") {
+        const pomo = el("button", "pc-task-act", "🍅");
+        pomo.type = "button";
+        pomo.title = "Bu görev için 25 dk Pomodoro başlat";
+        pomo.addEventListener("click", (e) => {
+          e.stopPropagation();
+          PiyonFocus.start({ taskId: t.id, taskTitle: t.title, mode: "pomo", duration: 25 });
+        });
+        quick.appendChild(pomo);
+      }
+      if (showDefer && today && t.due_date !== PiyonDates.add(today, 1)) {
+        const defer = el("button", "pc-task-act pc-task-defer", "→ yarın");
+        defer.type = "button";
+        defer.title = "Görevi yarına ertele";
+        defer.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          defer.disabled = true;
+          try {
+            await PiyonApi.updatePlannerTask(t.id, { due_date: PiyonDates.add(today, 1) });
+            toast(`"${t.title}" yarına ertelendi →`);
+            if (onChanged) onChanged();
+          } catch (err) {
+            toast(err.message);
+            defer.disabled = false;
+          }
+        });
+        quick.appendChild(defer);
+      }
+      if (quick.children.length) row.appendChild(quick);
+    }
 
     const openTask = () => PiyonTaskEditor.open(t.id, { onChanged });
     row.addEventListener("click", openTask);

@@ -1,27 +1,17 @@
 // Piyon Log - Bugün sayfasındaki canlı Piyon Planner pusulası ve iki yönlü
 // Pomodoro kontrolü.
 //
-// - Bugünkü + gecikmiş Planner görevlerini, her görev için Piyon Log'dan
-//   otomatik eşleşen çalışma süresi rozetiyle gösterir.
-// - Bugünkü alışkanlıkları tek tıkla işaretlemeyi sağlar.
-// - Planner ile tam senkron (web + mobil + bildirim) canlı Pomodoro sayacı:
-//   görevden tek tıkla başlatma, duraklat/devam, tamamla, iptal.
+// Zamanlayıcı motoru, su damlası sesi ve bildirimler ortak `PiyonFocus`
+// modülünden gelir; böylece Bugün, Odak ekranı, üst çubuk hapı ve Günlük
+// akışı her zaman bire bir senkron kalır.
 
 const PiyonHomePlanner = (() => {
   const { el } = PiyonCards;
   const SYNC_MS = 15000;
-  const MODE_LABELS = {
-    pomo: "🍅 Odak",
-    shortBreak: "☕ Kısa mola",
-    longBreak: "🌿 Uzun mola",
-  };
 
   const st = {
     date: null,
     data: null,
-    active: null,
-    completing: false,
-    tickTimer: null,
     syncTimer: null,
     selectedDur: 25,
     selectedMode: "pomo",
@@ -29,13 +19,6 @@ const PiyonHomePlanner = (() => {
 
   const focusBarEl = () => document.getElementById("home-focus-bar");
   const cardEl = () => document.getElementById("home-planner-card");
-
-  function fmtClock(sec) {
-    const s = Math.max(0, Math.floor(sec));
-    const m = Math.floor(s / 60);
-    const r = s % 60;
-    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
-  }
 
   function fmtWorked(sec) {
     const m = Math.round((sec || 0) / 60);
@@ -46,132 +29,85 @@ const PiyonHomePlanner = (() => {
     return rem ? `${h} sa ${rem} dk` : `${h} sa`;
   }
 
-  /** Pomodoro bitince hafif bir zil sesi çalar (harici dosya gerektirmez). */
-  function playChime() {
-    try {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return;
-      const ctx = new Ctx();
-      [523.25, 659.25, 783.99].forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.value = freq;
-        const start = ctx.currentTime + i * 0.14;
-        gain.gain.setValueAtTime(0.001, start);
-        gain.gain.exponentialRampToValueAtTime(0.12, start + 0.03);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start);
-        osc.stop(start + 0.48);
-      });
-    } catch (_) {}
-  }
-
-  function remainingSeconds(active) {
-    if (!active) return 0;
-    if (active.isPaused) return Math.max(0, Math.round(active.remainingSeconds || 0));
-    if (active.endsAt) return Math.max(0, Math.ceil((Number(active.endsAt) - Date.now()) / 1000));
-    return Math.max(0, Math.round(active.remainingSeconds || 0));
-  }
-
   // --- canlı Pomodoro çubuğu ---
 
   function renderFocusBar() {
     const host = focusBarEl();
     if (!host) return;
-    const active = st.active;
+    const active = PiyonFocus.getActive();
     if (!active) {
       host.hidden = true;
       host.innerHTML = "";
       return;
     }
 
-    const rem = remainingSeconds(active);
+    const rem = PiyonFocus.remainingSeconds(active);
     host.hidden = false;
     host.classList.toggle("is-paused", !!active.isPaused);
     host.innerHTML = "";
 
-    const badge = el("span", "hp-focus-mode", MODE_LABELS[active.mode] || "🍅 Odak");
-    const clock = el("span", "hp-focus-clock", fmtClock(rem));
+    const badge = el("span", "hp-focus-mode", PiyonFocus.MODE_LABELS[active.mode] || "🍅 Odak");
+    const clock = el("span", "hp-focus-clock", PiyonFocus.fmtClock(rem));
     const title = el("span", "hp-focus-title", active.taskTitle || "Serbest odak");
+    title.style.cursor = "pointer";
+    title.title = "Odak ekranını aç";
+    title.addEventListener("click", () => setPage("focus"));
 
     const controls = el("div", "hp-focus-actions");
+    const openBtn = el("button", "pill-btn", "Odak →");
+    openBtn.type = "button";
+    openBtn.title = "Tam Odak ekranını aç";
+    openBtn.addEventListener("click", () => setPage("focus"));
+
     const pauseBtn = el("button", "pill-btn", active.isPaused ? "▶ Devam" : "⏸ Duraklat");
     pauseBtn.type = "button";
     pauseBtn.addEventListener("click", async () => {
       pauseBtn.disabled = true;
-      try {
-        const res = await PiyonApi.pausePlannerFocus(!active.isPaused);
-        st.active = res.active || null;
-        renderFocusBar();
-      } catch (e) {
-        PiyonCards.toast(e.message);
-      } finally {
-        pauseBtn.disabled = false;
-      }
+      await PiyonFocus.togglePause();
+      pauseBtn.disabled = false;
     });
 
     const doneBtn = el("button", "pill-btn pill-btn-accent", "✓ Bitir");
     doneBtn.type = "button";
     doneBtn.title = "Seansı tamamlandı olarak Planner'a kaydet";
-    doneBtn.addEventListener("click", () => finishFocus(true, doneBtn));
+    doneBtn.addEventListener("click", async () => {
+      doneBtn.disabled = true;
+      await PiyonFocus.stop(true);
+      await load(st.date);
+    });
 
     const cancelBtn = el("button", "pill-btn", "✕");
     cancelBtn.type = "button";
     cancelBtn.title = "Pomodoro'yu iptal et";
-    cancelBtn.addEventListener("click", () => finishFocus(false, cancelBtn));
+    cancelBtn.addEventListener("click", async () => {
+      cancelBtn.disabled = true;
+      await PiyonFocus.stop(false);
+      await load(st.date);
+    });
 
-    controls.append(pauseBtn, doneBtn, cancelBtn);
+    controls.append(openBtn, pauseBtn, doneBtn, cancelBtn);
     host.append(badge, clock, title, controls);
   }
 
-  async function finishFocus(complete, btn = null) {
-    if (st.completing) return;
-    st.completing = true;
-    if (btn) btn.disabled = true;
-    try {
-      await PiyonApi.stopPlannerFocus(complete, st.date);
-      st.active = null;
-      renderFocusBar();
-      if (complete) PiyonCards.toast("Pomodoro seansı Piyon Planner'a kaydedildi 🍅");
-      await load(st.date);
-    } catch (e) {
-      PiyonCards.toast(e.message);
-    } finally {
-      st.completing = false;
-      if (btn) btn.disabled = false;
+  function updateClockOnly() {
+    const active = PiyonFocus.getActive();
+    const host = focusBarEl();
+    if (!host) return;
+    if (!active) {
+      if (!host.hidden) renderFocusBar();
+      return;
     }
+    const clock = host.querySelector(".hp-focus-clock");
+    if (!clock) {
+      renderFocusBar();
+      return;
+    }
+    clock.textContent = PiyonFocus.fmtClock(PiyonFocus.remainingSeconds(active));
+    host.classList.toggle("is-paused", !!active.isPaused);
   }
 
-  async function startFocus({ taskId = null, taskTitle = "", mode = "pomo", duration = 25 }) {
-    try {
-      const res = await PiyonApi.startPlannerFocus({
-        task_id: taskId,
-        task_title: taskTitle,
-        mode,
-        duration,
-      });
-      st.active = res.active || null;
-      renderFocusBar();
-      PiyonCards.toast(
-        taskTitle ? `🍅 "${taskTitle}" için ${duration} dk odak başladı` : `🍅 ${duration} dk odak başladı`
-      );
-    } catch (e) {
-      PiyonCards.toast(e.message);
-    }
-  }
-
-  function tick() {
-    if (!st.active) return;
-    const rem = remainingSeconds(st.active);
-    const clock = focusBarEl()?.querySelector(".hp-focus-clock");
-    if (clock) clock.textContent = fmtClock(rem);
-    if (!st.active.isPaused && rem <= 0 && !st.completing) {
-      playChime();
-      finishFocus(st.active.mode === "pomo");
-    }
+  async function startFocus(opts) {
+    return PiyonFocus.start(opts);
   }
 
   // --- sağ sütun: Planner Bugün kartı ---
@@ -189,12 +125,22 @@ const PiyonHomePlanner = (() => {
     host.hidden = false;
     host.innerHTML = "";
 
-    // Başlık + bugün pomodoro toplamı + Günü Kapat düğmesi
+    // Başlık + bugün pomodoro toplamı + Odak ekranı + Günü Kapat
     const header = el("div", "side-card-header hp-header");
     const left = el("span", "", data.date === data.today ? "Planner · Bugün" : `Planner · ${PiyonDates.shortDate(data.date)}`);
     const right = el("span", "hp-header-right");
     if (data.focus && data.focus.minutes) {
-      right.appendChild(el("span", "hp-pomo-pill", `🍅 ${data.focus.minutes} dk`));
+      const pomoPill = el("button", "hp-pomo-pill hp-pomo-link", `🍅 ${data.focus.minutes} dk`);
+      pomoPill.type = "button";
+      pomoPill.title = "Odak ekranını aç";
+      pomoPill.addEventListener("click", () => setPage("focus"));
+      right.appendChild(pomoPill);
+    } else if (data.full_access && data.date === data.today) {
+      const openFocus = el("button", "pc-link", "🍅 Odak");
+      openFocus.type = "button";
+      openFocus.title = "Özel Odak ekranını aç";
+      openFocus.addEventListener("click", () => setPage("focus"));
+      right.appendChild(openFocus);
     }
     const closeDayBtn = el("button", "pc-link", "🌙 Günü kapat");
     closeDayBtn.type = "button";
@@ -211,7 +157,7 @@ const PiyonHomePlanner = (() => {
       return;
     }
 
-    // Hızlı Pomodoro başlatıcı (tam izinle, bugünde, aktif sayaç yoksa)
+    // Hızlı Pomodoro başlatıcı
     if (data.full_access && data.date === data.today) {
       const openTasks = (data.tasks || []).filter((t) => !t.done);
       const launcher = el("div", "hp-launcher");
@@ -345,12 +291,23 @@ const PiyonHomePlanner = (() => {
     }
   }
 
+  let lastActiveKey = "";
+
+  function onFocusUpdate({ active }) {
+    const key = active ? `${active.mode}|${active.taskId || ""}|${active.taskTitle || ""}|${active.isPaused ? 1 : 0}` : "";
+    if (key !== lastActiveKey) {
+      lastActiveKey = key;
+      renderFocusBar();
+    } else {
+      updateClockOnly();
+    }
+  }
+
   async function load(dateStr) {
     st.date = dateStr || todayStr();
     try {
       const data = await PiyonApi.plannerToday(st.date);
       st.data = data;
-      st.active = data.active_focus || null;
       renderFocusBar();
       renderCard();
     } catch (_) {
@@ -358,16 +315,13 @@ const PiyonHomePlanner = (() => {
     }
   }
 
-  function ensureTimers() {
-    if (!st.tickTimer) st.tickTimer = setInterval(tick, 1000);
-    if (!st.syncTimer) {
-      st.syncTimer = setInterval(() => {
-        if (state.page === "home" && st.date) load(st.date);
-      }, SYNC_MS);
-    }
-  }
+  PiyonFocus.subscribe(onFocusUpdate);
 
-  ensureTimers();
+  if (!st.syncTimer) {
+    st.syncTimer = setInterval(() => {
+      if (state.page === "home" && st.date) load(st.date);
+    }, SYNC_MS);
+  }
   if (typeof state !== "undefined" && state.page === "home") {
     load(state.currentDate);
   }

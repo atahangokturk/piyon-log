@@ -189,5 +189,7 @@ const PiyonApi = (() => {
     connectGoogle: () => post("/api/google/connect"),
     disconnectGoogle: () => post("/api/google/disconnect"),
     restartApp: () => post("/api/app/restart"),
+    notify: (title, message) => post("/api/notify", { title, message }),
+    current: () => get("/api/current"),
   };
 })();

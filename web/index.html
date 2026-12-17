@@ -15,6 +15,9 @@
     <button class="sidebar-item active" data-page="home" type="button" title="Bugün">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
     </button>
+    <button class="sidebar-item" data-page="focus" type="button" title="Odak (Pomodoro)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>
+    </button>
     <button class="sidebar-item" data-page="journal" type="button" title="Günlük">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="M7.5 13.5h3M7.5 17h6"/></svg>
     </button>
@@ -44,6 +47,12 @@
       <div class="topbar-row">
         <span class="page-title" id="page-title">Bugün</span>
         <div class="topbar-right">
+          <button id="topbar-focus-pill" class="topbar-focus-pill" type="button" title="Odak ekranına git" hidden>
+            <span class="tfp-dot"></span>
+            <span class="tfp-icon">🍅</span>
+            <span class="tfp-clock">25:00</span>
+            <span class="tfp-title"></span>
+          </button>
           <div class="search-box">
             <input id="search-input" type="text" placeholder="geçmiş günlerde ara…" autocomplete="off" />
             <button id="search-clear" class="pill-btn" type="button" title="Aramayı temizle" hidden>✕</button>
@@ -163,6 +172,9 @@
         </div>
       </div>
     </section>
+
+    <!-- ---- Odak (Pomodoro) ---- -->
+    <section class="page" id="page-focus" hidden></section>
 
     <!-- ---- Analitik ---- -->
     <section class="page" id="page-analytics" hidden>
@@ -511,6 +523,7 @@
 <script src="/cards.js"></script>
 <script src="/task-editor.js"></script>
 <script src="/day-close.js"></script>
+<script src="/focus.js"></script>
 <script src="/home-planner.js"></script>
 <script src="/analytics-planner.js"></script>
 <script src="/journal-parts.js"></script>

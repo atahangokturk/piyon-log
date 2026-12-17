@@ -88,6 +88,7 @@ Panel (`web/`, framework'süz düz JS; `index.html`'deki sırayla yüklenir):
 | `settings.js` | Ayarlar: yapay zekâ sağlayıcısı, günlük yazısı kaynakları, Piyon Planner bağlantısı |
 | `backup.js` | Ayarlar → Yedekleme: parola, şimdi yedekle, Google Drive bağlantısı, geri yükleme |
 | `find.js` | Sayfa içi arama (`Ctrl+F`): tüm sayfalarda ve gün çekmecesinde Türkçe duyarlı anlık vurgulama |
+| `focus.js` | Özel Odak (Pomodoro) sayfası, ortak zamanlayıcı motoru, üst çubuk canlı hapı, çevrimdışı su damlası + ortam sesi ve masaüstü bildirimi |
 | `home-planner.js` | Bugün sayfası canlı Planner pusulası, görev başına gerçekleşen süre ve iki yönlü Pomodoro sayacı |
 | `day-close.js` | "Günü Kapat" penceresi: günün kayıtlarıyla Planner görev/alışkanlıklarını karşılaştıran tek tıkla "Uygula" kartları |
 | `analytics-planner.js` | Analitik'te "Plan ↔ Gerçekleşen" (14 gün), kör noktalar ve alışkanlık–odak korelasyonu (30 gün) |
@@ -210,3 +211,12 @@ yazılır); daha eskisi tepsiden "Çık" ile kapatılmalıdır.
   süresi, "Günü Kapat" akıllı Plan ↔ Gerçekleşen senkronu ("Uygula" /
   "Hepsini uygula") ve Analitik'te Plan ↔ Gerçekleşen + kör noktalar +
   alışkanlık–odak korelasyonu.
+- 1.8: Özel tasarım Odak (Pomodoro) ekranı (`web/focus.js`): 60 çizgili
+  canlı kadran, mod sekmeleri, 4'lü döngü göstergesi, Planner görev hedefi
+  ve hızlı görev ekleme, üst çubukta her sayfada görünen canlı Odak hapı,
+  süre bitince rahatsız etmeyen sentetik su damlası sesi + isteğe bağlı
+  çevrimdışı yağmur/sıcak gürültü ve Windows tepsi bildirimi (`/api/notify`).
+  Arşivlenmiş ve tamamlanmış (`completed=1`) Planner görevlerinin gecikmiş
+  görünmesi düzeltildi; Bugün sayfası 7–5 dengeli sütun düzenine alındı;
+  Günlük → Akış'ta doğrudan tek tıkla görev tamamlama, hızlı `🍅` Pomodoro,
+  `→ yarın` erteleme ve görev başına `⏱` çalışma süresi rozeti eklendi.

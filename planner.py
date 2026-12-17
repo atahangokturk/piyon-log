@@ -367,14 +367,25 @@ def text_to_html(value: str) -> str:
 def _to_task(raw: dict, columns: list[str]) -> dict:
     status = raw.get("status") or ""
     description = raw.get("description") or ""
+    status_norm = _normalize(status)
+    archived = bool(
+        raw.get("archived")
+        or raw.get("archivedAt")
+        or raw.get("isArchived")
+        or status_norm in ("archived", "arsiv", "arsivlendi", "arsivlenen")
+    )
+    deleted = bool(raw.get("deleted"))
+    completed_flag = raw.get("completed") in (1, True, "1", "true")
+    done = _is_done(status, columns) or completed_flag
     return {
-        "archived": bool(raw.get("archived")),
+        "archived": archived,
+        "deleted": deleted,
         "id": raw.get("id"),
         "title": raw.get("title") or "",
         "description": description,
         "description_text": html_to_text(description),
         "status": status,
-        "done": _is_done(status, columns),
+        "done": done,
         "priority": raw.get("priority"),
         "due_date": _local_date(raw.get("dueDate")),
         "tags": raw.get("tags") or [],
@@ -392,13 +403,14 @@ def brief(task: dict, chars: int = 280) -> dict:
 
 
 def _load_tasks() -> dict:
-    """Panonun sıralı sütunları ve görevleri. Arşivdekilerden yalnızca bitenler
-    alınır: geçmiş günlerde ne bittiği görünsün, vazgeçilenler "gecikmiş" sayılmasın."""
+    """Panonun sıralı sütunları ve görevleri. Silinenler alınmaz; arşivdekilerden
+    yalnızca tamamlananlar geçmiş günlerde görünsün diye tutulur, arşivlenmiş
+    açık görevler asla gecikmiş listesine girmez."""
     cfg = load_config()
     data = _request(cfg, "GET", "/app/tasks", params={"boardId": cfg.effective_board_id, "includeArchived": "true"}) or {}
     columns = data.get("columns") or DEFAULT_COLUMNS
     tasks = [_to_task(r, columns) for r in data.get("tasks", []) if not r.get("parentTaskId")]
-    return {"columns": columns, "tasks": [t for t in tasks if t["done"] or not t["archived"]]}
+    return {"columns": columns, "tasks": [t for t in tasks if not t["deleted"] and (t["done"] or not t["archived"])]}
 
 
 def all_tasks() -> list[dict]:
@@ -436,11 +448,11 @@ def tasks_between(start: str, end: str) -> list[dict]:
 
 def open_overdue(today: str | None = None) -> list[dict]:
     today = today or date.today().isoformat()
-    return [t for t in all_tasks() if t["due_date"] and t["due_date"] < today and not t["done"]]
+    return [t for t in all_tasks() if t["due_date"] and t["due_date"] < today and not t["done"] and not t["archived"]]
 
 
 def open_undated(limit: int = 20) -> list[dict]:
-    return [t for t in all_tasks() if not t["due_date"] and not t["done"]][:limit]
+    return [t for t in all_tasks() if not t["due_date"] and not t["done"] and not t["archived"]][:limit]
 
 
 def safe_tasks_between(start: str, end: str) -> tuple[list[dict], str | None]:
